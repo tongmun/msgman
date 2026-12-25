@@ -1,0 +1,15 @@
+opencliVersion: 1.0.0-alpha.16
+info: {title: "msgman", version: "0.1.0", binary: "msgman", summary: "토문 사이의 업무 메시지를 중개하고 공통 계약을 다룬다."}
+commands:
+  "msgman serve":
+    kind: action
+    summary: 승인한 토문 사이에서 메시지를 중개한다.
+    description: |
+      MSGMAN_URL에 ws://127.0.0.1:포트/ws 또는 wss://IP:포트/ws를 지정한다.
+      평문은 루프백에서만 허용한다. 이때만 인스턴스별 Bearer 토큰을 보낸다.
+      WSS는 MSGMAN_TLS_CERT, MSGMAN_TLS_KEY와 MSGMAN_CLIENT_CA로 상호 TLS를 검증하고 단일 URI SAN을 승인 목록에 대조한다. WSS에서는 Bearer를 보내지 않는다.
+      MSGMAN_GATEWAY_SHA256은 위임용 통문 클라이언트 인증서 DER의 SHA256 소문자 64자리다. 없으면 직접 연결만 받는다.
+      MSGMAN_UNACKED_FOR는 미확인 원문 보존 기간이다. 기본 168h이며 24h처럼 지정한다.
+      PGDATABASE 등 PG 환경변수로 전용 PostgreSQL을 지정한다.
+      등록한 발행과 구독 목록에서 허용한 메시지만 전송하며 수신 확인 전 단절되면 재연결·등록 후 다시 전송한다.
+    x-tangdown: Serve

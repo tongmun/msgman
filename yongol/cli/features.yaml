@@ -1,0 +1,21 @@
+features:
+  - id: message
+    name: 업무 메시지 중개
+    desc: 토문 사이의 업무 메시지를 PostgreSQL에 보존한다.
+    ops:
+      - op: Serve
+        path: "msgman serve"
+        desc: WebSocket 문을 열고 종료 신호까지 막는다.
+        public: true
+      - op: Register
+        path: RECEIVE /ws
+        desc: 이 연결의 이름으로 발행하고 구독할 주제를 등록한다.
+      - op: Unregister
+        path: RECEIVE /ws
+        desc: 이 연결의 등록을 해제한다.
+      - op: Publish
+        path: RECEIVE /ws
+        desc: 이 연결의 이름으로 메시지 하나를 발행한다.
+      - op: Ack
+        path: RECEIVE /ws
+        desc: 배달받은 메시지 하나의 수신을 기록한다.

@@ -1,0 +1,17 @@
+MsgMan
+Copyright (c) 2026 Park Junwoo
+
+통문(Tongmun)의 메시지 계약, Tangdown 정책, PostgreSQL 중개 및 보존 로직에 기반한다.
+통문과 MsgMan의 자체 저작물은 MIT 라이선스이며 원문은 LICENSE에 있다.
+https://github.com/tongmun/tongmun
+
+용골 생성 백엔드의 주요 의존성
+- github.com/coder/websocket — ISC
+- github.com/gin-gonic/gin — MIT
+- github.com/jackc/pgx/v5 — MIT
+- github.com/santhosh-tekuri/jsonschema/v6 — Apache-2.0
+- github.com/spf13/cobra, github.com/spf13/pflag — Apache-2.0, BSD-3-Clause
+- github.com/tangine/tangine, tangstd, tangweb — MIT
+
+이 저장소는 외부 모듈과 생성된 서버 실행 파일을 포함하지 않는다.
+바이너리 재배포 시 실제 빌드의 go version -m 결과에 따라 Go 런타임과 직간접 의존성의 라이선스와 고지를 별도로 제공한다.

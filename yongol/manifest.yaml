@@ -1,0 +1,16 @@
+apiVersion: yongol/v1
+kind: Project
+metadata:
+  name: "msgman"
+  version: "0.1.0"
+  description: 토문 사이의 업무 메시지를 중개하고 공통 계약을 다룬다.
+roles: []
+backend:
+  module: "msgman"
+  controller: [opencli, asyncapi]
+  tangdown: ko
+  ws:
+    port: 8443
+    tls: {cert_env: MSGMAN_TLS_CERT, key_env: MSGMAN_TLS_KEY, client_ca_env: MSGMAN_CLIENT_CA}
+frontend:
+  enabled: false

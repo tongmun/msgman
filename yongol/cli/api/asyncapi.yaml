@@ -1,0 +1,189 @@
+asyncapi: 3.1.0
+info:
+  title: msgman
+  version: "1"
+  description: |
+    MsgMan의 WebSocket 메시지 계약 v1. 말로 된 약속은 저장소 README에 있다.
+    소켓은 용골이 생성한 서버가 연다. 누구의 인증서인지와 승인은 custom/pkg/broker가 업그레이드 전에 승인 목록과 대조하고, 열린 연결도 되풀이해 확인한다.
+    루프백 평문(ws)은 시험용이다. 이때는 인증서 대신 인스턴스별 Bearer 토큰을 본다.
+defaultContentType: application/json
+servers:
+  main:
+    host: 127.0.0.1:8443
+    protocol: wss
+    security:
+      - $ref: '#/components/securitySchemes/clientCertificate'
+channels:
+  relay:
+    address: /ws
+    x-yongol-error: error
+    messages:
+      register: {$ref: '#/components/messages/register'}
+      registered: {$ref: '#/components/messages/registered'}
+      unregister: {$ref: '#/components/messages/unregister'}
+      unregistered: {$ref: '#/components/messages/unregistered'}
+      publish: {$ref: '#/components/messages/publish'}
+      accepted: {$ref: '#/components/messages/accepted'}
+      delivery: {$ref: '#/components/messages/delivery'}
+      ack: {$ref: '#/components/messages/ack'}
+      acked: {$ref: '#/components/messages/acked'}
+      error: {$ref: '#/components/messages/error'}
+operations:
+  Register:
+    action: receive
+    channel: {$ref: '#/channels/relay'}
+    messages: [{$ref: '#/channels/relay/messages/register'}]
+    reply:
+      channel: {$ref: '#/channels/relay'}
+      messages: [{$ref: '#/channels/relay/messages/registered'}]
+  Unregister:
+    action: receive
+    channel: {$ref: '#/channels/relay'}
+    messages: [{$ref: '#/channels/relay/messages/unregister'}]
+    reply:
+      channel: {$ref: '#/channels/relay'}
+      messages: [{$ref: '#/channels/relay/messages/unregistered'}]
+  Publish:
+    action: receive
+    channel: {$ref: '#/channels/relay'}
+    messages: [{$ref: '#/channels/relay/messages/publish'}]
+    reply:
+      channel: {$ref: '#/channels/relay'}
+      messages: [{$ref: '#/channels/relay/messages/accepted'}]
+  Deliver:
+    action: send
+    channel: {$ref: '#/channels/relay'}
+    messages: [{$ref: '#/channels/relay/messages/delivery'}]
+  Ack:
+    action: receive
+    channel: {$ref: '#/channels/relay'}
+    messages: [{$ref: '#/channels/relay/messages/ack'}]
+    reply:
+      channel: {$ref: '#/channels/relay'}
+      messages: [{$ref: '#/channels/relay/messages/acked'}]
+components:
+  securitySchemes:
+    clientCertificate: {type: X509}
+  schemas:
+    name:
+      description: 이름과 식별자의 공통 꼴. 앞뒤 공백, 줄바꿈, NUL이 없는 256바이트 이하 문자열.
+      type: string
+      minLength: 1
+      maxLength: 256
+    topics: {type: array, uniqueItems: true, items: {$ref: '#/components/schemas/name'}}
+    occurredAt: {type: string, format: date-time, description: 시간대를 포함하는 RFC 3339 시각}
+    messageRef:
+      description: 이 메시지가 답하는 요청. 답이 아니면 필드가 없다. 그 요청을 배달받았고 지금도 그 주제를 받을 권한이 있는 인스턴스만 답할 수 있고, 답은 요청한 인스턴스만 받는다.
+      type: object
+      additionalProperties: false
+      required: [publisher, id]
+      properties:
+        publisher: {$ref: '#/components/schemas/name'}
+        id: {$ref: '#/components/schemas/name'}
+  messages:
+    register:
+      payload:
+        type: object
+        additionalProperties: false
+        required: [type, version, instance, publish, subscribe]
+        properties:
+          type: {const: register}
+          version: {const: 1}
+          instance: {$ref: '#/components/schemas/name'}
+          publish: {$ref: '#/components/schemas/topics'}
+          subscribe: {$ref: '#/components/schemas/topics'}
+    registered:
+      payload:
+        type: object
+        required: [type, version, instance]
+        properties:
+          type: {const: registered}
+          version: {const: 1}
+          instance: {$ref: '#/components/schemas/name'}
+    unregister:
+      payload:
+        type: object
+        additionalProperties: false
+        required: [type, version, instance]
+        properties:
+          type: {const: unregister}
+          version: {const: 1}
+          instance: {$ref: '#/components/schemas/name'}
+    unregistered:
+      payload:
+        type: object
+        required: [type, version, instance]
+        properties:
+          type: {const: unregistered}
+          version: {const: 1}
+          instance: {$ref: '#/components/schemas/name'}
+    publish:
+      payload:
+        type: object
+        additionalProperties: false
+        required: [type, version, id, publisher, topic, occurred_at, subject, payload]
+        properties:
+          type: {const: publish}
+          version: {const: 1}
+          id: {$ref: '#/components/schemas/name'}
+          publisher: {$ref: '#/components/schemas/name'}
+          topic: {$ref: '#/components/schemas/name'}
+          occurred_at: {$ref: '#/components/schemas/occurredAt'}
+          subject: {$ref: '#/components/schemas/name'}
+          payload: {type: object}
+          kind: {type: string, enum: [report, command]}
+          recipient: {$ref: '#/components/schemas/name'}
+          reply_to: {$ref: '#/components/schemas/messageRef'}
+    accepted:
+      payload:
+        type: object
+        required: [type, version, instance, publisher, id]
+        properties:
+          type: {const: accepted}
+          version: {const: 1}
+          instance: {$ref: '#/components/schemas/name'}
+          publisher: {$ref: '#/components/schemas/name'}
+          id: {$ref: '#/components/schemas/name'}
+    delivery:
+      payload:
+        type: object
+        required: [type, version, publisher, id, topic, occurred_at, subject, payload]
+        properties:
+          type: {const: delivery}
+          version: {const: 1}
+          publisher: {$ref: '#/components/schemas/name'}
+          id: {$ref: '#/components/schemas/name'}
+          topic: {$ref: '#/components/schemas/name'}
+          occurred_at: {type: string, description: 발행이 적은 글자 그대로다. 예전에 접수한 느슨한 시각도 배달이 막히지 않게 꼴을 다시 보지 않는다}
+          subject: {$ref: '#/components/schemas/name'}
+          payload: {type: object}
+          kind: {type: string, enum: [report, command]}
+          recipient: {$ref: '#/components/schemas/name'}
+          reply_to: {$ref: '#/components/schemas/messageRef'}
+    ack:
+      payload:
+        type: object
+        additionalProperties: false
+        required: [type, version, publisher, id]
+        properties:
+          type: {const: ack}
+          version: {const: 1}
+          publisher: {$ref: '#/components/schemas/name'}
+          id: {$ref: '#/components/schemas/name'}
+    acked:
+      payload:
+        type: object
+        required: [type, version, publisher, id]
+        properties:
+          type: {const: acked}
+          version: {const: 1}
+          publisher: {$ref: '#/components/schemas/name'}
+          id: {$ref: '#/components/schemas/name'}
+    error:
+      payload:
+        type: object
+        required: [type, version, code]
+        properties:
+          type: {const: error}
+          version: {const: 1}
+          code: {type: string}
