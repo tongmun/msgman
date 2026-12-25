@@ -19,3 +19,6 @@ features:
       - op: Ack
         path: RECEIVE /ws
         desc: 배달받은 메시지 하나의 수신을 기록한다.
+      - op: Pull
+        path: RECEIVE /ws
+        desc: 통문이 위임한 사용자에게 미확인 메시지를 돌려준다.

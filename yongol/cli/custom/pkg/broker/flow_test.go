@@ -169,11 +169,17 @@ func TestRoutingAndRedelivery(t *testing.T) {
 	run("sender", empty, "accepted")
 	count("empty", 0)
 	missing := message("unsubscribed", "command", "other")
-	run("sender", missing, "accepted")
+	run("sender", missing, "error")
+	empty.Kind = "command"
+	empty.ID = "no.command"
+	run("sender", empty, "error")
+	missing.Kind = "report"
+	run("sender", missing, "error")
+	missing.Kind = "command"
 	count("unsubscribed", 0)
 	subscribe("other", "task")
 	run("sender", missing, "accepted")
-	count("unsubscribed", 0)
+	count("unsubscribed", 1)
 	subscribe("other")
 	for i, kind := range []string{"", "report", "command"} {
 		all := message(fmt.Sprint(i), kind, "")

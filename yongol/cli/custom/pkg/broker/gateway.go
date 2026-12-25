@@ -18,30 +18,38 @@ const maxDelegated = 16 << 10
 // delegatedPeer는 접속한 상대의 인증서를 돌려준다. 직접 연결이면 mTLS peer, 핀이 일치하는 통문이면 위임된 인증서다.
 // 위임된 인증서의 체인은 통문이 검증했다고 믿는다. URI, EKU, IsCA는 호출자가 확인한다.
 func delegatedPeer(r *http.Request, pin string) (*x509.Certificate, bool) {
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
-		return nil, false
-	}
-	// 잘못 적은 핀을 미설정으로 보면 통문이 직접 연결로 통과하므로 모두 거부한다.
-	if pin != "" && !validPin(pin) {
-		return nil, false
-	}
-	now := time.Now()
-	peer := r.TLS.PeerCertificates[0]
-	if !peer.Equal(r.TLS.VerifiedChains[0][0]) || !current(peer, now) {
+	peer, gateway, ok := verifiedPeer(r, pin)
+	if !ok {
 		return nil, false
 	}
 	values, present := delegatedValues(r.Header)
-	if pin == "" || digest(peer.Raw) != pin {
+	if !gateway {
 		return peer, !present
 	}
 	if len(values) != 1 {
 		return nil, false
 	}
 	cert, ok := delegatedCertificate(values[0])
-	if !ok || !current(cert, now) || digest(cert.Raw) == pin {
+	if !ok || !current(cert, time.Now()) || digest(cert.Raw) == pin {
 		return nil, false
 	}
 	return cert, true
+}
+
+// verifiedPeer는 mTLS 검증을 마친 상대의 인증서다. gateway는 핀이 일치하는 통문인지다.
+func verifiedPeer(r *http.Request, pin string) (peer *x509.Certificate, gateway, ok bool) {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
+		return nil, false, false
+	}
+	// 잘못 적은 핀을 미설정으로 보면 통문이 직접 연결로 통과하므로 모두 거부한다.
+	if pin != "" && !validPin(pin) {
+		return nil, false, false
+	}
+	peer = r.TLS.PeerCertificates[0]
+	if !peer.Equal(r.TLS.VerifiedChains[0][0]) || !current(peer, time.Now()) {
+		return nil, false, false
+	}
+	return peer, pin != "" && digest(peer.Raw) == pin, true
 }
 
 // validPin은 핀이 소문자 hex 64자인지 본다.
@@ -54,10 +62,14 @@ func current(cert *x509.Certificate, now time.Time) bool {
 	return !now.Before(cert.NotBefore) && !now.After(cert.NotAfter)
 }
 
-// delegatedValues는 이름의 대소문자와 상관없이 위임 헤더를 모두 모은다. 값이 비어 있어도 있는 것으로 본다.
 func delegatedValues(h http.Header) (values []string, present bool) {
+	return headerValues(h, delegatedHeader)
+}
+
+// headerValues는 이름의 대소문자와 상관없이 헤더 하나의 값을 모두 모은다. 값이 비어 있어도 있는 것으로 본다.
+func headerValues(h http.Header, want string) (values []string, present bool) {
 	for name, v := range h {
-		if strings.EqualFold(name, delegatedHeader) {
+		if strings.EqualFold(name, want) {
 			values, present = append(values, v...), true
 		}
 	}

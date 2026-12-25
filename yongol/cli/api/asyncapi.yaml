@@ -18,6 +18,8 @@ channels:
     address: /ws
     x-yongol-error: error
     messages:
+      pull: {$ref: '#/components/messages/pull'}
+      pulled: {$ref: '#/components/messages/pulled'}
       register: {$ref: '#/components/messages/register'}
       registered: {$ref: '#/components/messages/registered'}
       unregister: {$ref: '#/components/messages/unregister'}
@@ -29,6 +31,13 @@ channels:
       acked: {$ref: '#/components/messages/acked'}
       error: {$ref: '#/components/messages/error'}
 operations:
+  Pull:
+    action: receive
+    channel: {$ref: '#/channels/relay'}
+    messages: [{$ref: '#/channels/relay/messages/pull'}]
+    reply:
+      channel: {$ref: '#/channels/relay'}
+      messages: [{$ref: '#/channels/relay/messages/pulled'}]
   Register:
     action: receive
     channel: {$ref: '#/channels/relay'}
@@ -81,6 +90,25 @@ components:
         publisher: {$ref: '#/components/schemas/name'}
         id: {$ref: '#/components/schemas/name'}
   messages:
+    pull:
+      payload:
+        type: object
+        required: [type, version, limit, wait]
+        additionalProperties: false
+        properties:
+          type: {const: pull}
+          version: {const: 1}
+          limit: {type: integer, minimum: 1, maximum: 100}
+          wait: {type: integer, minimum: 0, maximum: 30}
+          reply_to_id: {$ref: '#/components/schemas/name'}
+    pulled:
+      payload:
+        type: object
+        required: [type, version, deliveries]
+        properties:
+          type: {const: pulled}
+          version: {const: 1}
+          deliveries: {type: array, items: {type: object}}
     register:
       payload:
         type: object

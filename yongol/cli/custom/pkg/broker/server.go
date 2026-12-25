@@ -136,12 +136,29 @@ func approve(db *pgxpool.Pool, r *http.Request, client map[string]any) error {
 		return &async.Refusal{Status: 404, Code: "not_found", Message: "Not Found"}
 	}
 	unauthorized := &async.Refusal{Status: 401, Code: "unauthorized", Message: "Unauthorized"}
-	a, ok := credentials(r)
+	var a credential
+	d, delegated, ok := delegatedIdentity(r, os.Getenv("MSGMAN_GATEWAY_SHA256"))
+	if !delegated {
+		a, ok = credentials(r)
+	} else if ok {
+		var err error
+		if a, ok, err = d.credential(r.Context(), db); err != nil {
+			return unauthorized
+		}
+	}
 	if !ok {
 		return unauthorized
 	}
+	if delegated {
+		a.until = r.TLS.VerifiedChains[0][0].NotAfter
+		for _, cert := range r.TLS.VerifiedChains[0] {
+			if cert.NotAfter.Before(a.until) {
+				a.until = cert.NotAfter
+			}
+		}
+	}
 	id, err := a.identity(r.Context(), db)
-	if err != nil || id == "" {
+	if err != nil || id == "" || delegated && id != d.instance {
 		return unauthorized
 	}
 	r.Header.Del("Authorization")
@@ -154,6 +171,7 @@ type credential struct {
 	revision        string
 	hash, cert, uri string
 	until           time.Time
+	delegated       bool // 통문이 신원을 넘긴 연결. 세대를 차지하지 않는다
 }
 
 const matchCredential = `(($1::text <> '' AND cert_uri IS NULL AND token_hash=$1 AND $2::text='') OR
@@ -207,7 +225,7 @@ func (a *credential) identity(ctx context.Context, db *pgxpool.Pool) (string, er
 	if a.revision == "" {
 		a.revision = revision
 	}
-	ok := err == nil && s.live() && revision == a.revision && id != "" && (a.cert == "" || time.Now().Before(a.until))
+	ok := err == nil && s.live() && revision == a.revision && id != "" && (a.cert == "" && !a.delegated || time.Now().Before(a.until))
 	facts := tm.NewContext()
 	facts.Set("connection", map[string]any{"authenticated": ok})
 	if v, _ := policy.CheckingJeopsokHeoyong(facts, nil); v > 0 {
@@ -220,6 +238,7 @@ func (a *credential) identity(ctx context.Context, db *pgxpool.Pool) (string, er
 var Funcs = tm.Registry{
 	"Open":    {Fn: Open, Usage: ""},
 	"Close":   {Fn: Close, Usage: ""},
+	"Pull":    {Fn: Pull, Usage: "in:\n  connection: string\nout:\n  deliveries: any\n"},
 	"Receive": {Fn: Receive, Usage: "in:\n  connection: string\nout:\n  instance: string\n  publisher: string\n  id: string\n"},
 }
 

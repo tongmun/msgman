@@ -13,7 +13,7 @@ import (
 	"msgman/internal/tangdown/cli/services/policy"
 )
 
-// 이 파일의 함수는 메시지가 어느 문으로 들어왔는지 모른다. 통문의 HTTPS 경로와 같은 원장과 판정을 사용한다.
+// 이 파일의 함수는 메시지가 어느 문으로 들어왔는지 모른다. 직결과 통문 인증 위임이 같은 원장과 판정을 사용한다.
 
 // handle은 요청 한 건을 판정하고 기록한다. 거절은 type이 error인 frame이고, error는 처리하지 못했다는 뜻이다.
 func handle(ctx context.Context, db *pgxpool.Pool, instance string, acred credential, registered bool, req frame) (frame, error) {
@@ -83,9 +83,9 @@ func backlog(ctx context.Context, db *pgxpool.Pool, instance string, acred crede
 	return take(ctx, db, instance, acred, selection{limit: limit, replyTo: replyTo})
 }
 
-// maxList는 한 번에 꺼내는 배달의 합이다. https 문의 응답 하나가 2 MiB를 넘지 않게 한다.
+// pulled 응답의 외곽 JSON을 포함해 1 MiB 안에 넣는다.
 // 배달 frame은 https 목록의 한 건보다 크므로 목록의 겉껍질까지 이 안에 든다.
-const maxList = 2 * maxSize
+const maxList = maxSize - 64
 
 // selection은 꺼낼 배달을 고른다. pending은 연결에 아직 보내지 않은 것만 고르고 보낸 것으로 적는다.
 // 연결 없이 묻는 쪽은 pending을 보지도 바꾸지도 않는다.
@@ -131,12 +131,12 @@ func take(ctx context.Context, db *pgxpool.Pool, instance string, acred credenti
 func candidates(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, instance string, want selection) ([]frame, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT m.publisher, m.id, m.topic, m.occurred_at, m.subject, m.payload, m.reply_publisher, m.reply_id, m.kind, m.recipient,
-		       m.topic = ANY (r.subscribe), d.acked_at IS NULL AND NOT `+late("$6")+`
+		       m.topic = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.subscribe ELSE r.subscribe END), d.acked_at IS NULL AND NOT `+late("$6")+`
 		FROM tongmun.deliveries d
 		JOIN tongmun.messages m USING (publisher, id)
-		JOIN tongmun.registrations r ON r.instance = d.instance
+		JOIN tongmun.approvals a ON a.instance=d.instance LEFT JOIN tongmun.registrations r ON r.instance = d.instance
 		WHERE d.instance = $1 AND d.acked_at IS NULL AND (d.pending OR NOT $3)
-		  AND m.topic = ANY (r.subscribe) AND m.topic = ANY ($2::text[])
+		  AND m.topic = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.subscribe ELSE r.subscribe END) AND m.topic = ANY ($2::text[])
 		  AND (m.recipient = '' OR m.recipient = $1)
           AND (m.reply_publisher IS NULL OR m.reply_publisher = $1)
 		  AND ($4 = '' OR m.reply_publisher = $1 AND m.reply_id = $4)
@@ -160,7 +160,11 @@ func candidates(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval,
 		}
 		f.Payload, f.ReplyTo = json.RawMessage(payload), reference(replyPublisher, replyID)
 		// 한 건은 접수할 때 이미 쟀다. 여러 건이면 합이 목록의 상한을 넘기 전에 끊는다.
-		if total += size(f); len(found) > 0 && total > maxList {
+		if total += size(f); !want.pending && total > maxList {
+			if len(found) == 0 {
+				return nil, invalid
+			}
+
 			break
 		}
 		c.Set("delivery", facts{
@@ -236,7 +240,7 @@ func unregister(ctx context.Context, tx pgx.Tx, c tangine.Context, instance stri
 func publish(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, instance string, req frame) (frame, error) {
 	var topicRegistered bool
 	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM tongmun.registrations WHERE instance = $1 AND $2 = ANY (publish))`,
+		SELECT EXISTS (SELECT 1 FROM tongmun.approvals a LEFT JOIN tongmun.registrations r USING(instance) WHERE a.instance = $1 AND $2 = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.publish ELSE r.publish END))`,
 		instance, req.Topic).Scan(&topicRegistered); err != nil {
 		return frame{}, err
 	}
@@ -313,6 +317,12 @@ func publish(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, in
 	if err != nil {
 		return frame{}, err
 	}
+	if len(targets) == 0 && (req.Recipient != "" || req.Kind == "command" || req.ReplyTo != nil) {
+		return refused("전달 불가"), nil
+	}
+	if size(req) > maxList {
+		return refused(invalidFormat), nil
+	}
 	content, err := newFingerprint(req.Subject, req.Payload)
 	if err != nil {
 		return frame{}, err
@@ -350,11 +360,11 @@ func recipients(ctx context.Context, tx pgx.Tx, topic string, replyTo *ref, reci
 		requester = replyTo.Publisher
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT r.instance, $1 = ANY (r.subscribe), $1 = ANY (a.subscribe), `+standingColumns+`
-		FROM tongmun.registrations r
-		JOIN tongmun.approvals a USING (instance)
-		WHERE $2 = '' OR r.instance = $2
-		ORDER BY r.instance`, topic, requester)
+		SELECT a.instance, $1 = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.subscribe ELSE r.subscribe END), $1 = ANY (a.subscribe), `+standingColumns+`
+		FROM tongmun.approvals a
+		LEFT JOIN tongmun.registrations r USING (instance)
+		WHERE ($2 = '' OR a.instance = $2) AND (r.instance IS NOT NULL OR (a.owner IS NOT NULL AND a.token_hash IS NOT NULL))
+		ORDER BY a.instance`, topic, requester)
 	if err != nil {
 		return nil, err
 	}

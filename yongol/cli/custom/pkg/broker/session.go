@@ -45,6 +45,7 @@ type session struct {
 	over         atomic.Bool // 새 접속에 밀렸거나 닫혔다. 이 뒤로는 저장소를 건드리지 않는다
 
 	// mu는 이 연결의 저장소 작업을 하나씩 하게 한다. 아래 값도 지킨다.
+	delegatedUsed  atomic.Bool
 	mu             sync.Mutex
 	answering      bool // 기록은 끝났고 답은 아직 나가지 않았다. 그동안은 배달하지 않는다
 	registered     bool // registered를 보냈고 unregistered는 보내지 않았다
@@ -67,6 +68,7 @@ func find(id string) *session {
 }
 
 // begin은 새 연결에 세대를 부여한다. 이전 연결은 다음 권한 검사에서 닫힌다.
+// 위임 연결은 세대를 차지하지 않으므로 열려 있는 구독 연결을 밀어내지 않는다.
 func begin(db *pgxpool.Pool, c async.Client) {
 	s := &session{id: c.ID, db: db, wake: make(chan struct{}, 1)}
 	s.instance, _ = c.Facts["instance"].(string)
@@ -74,10 +76,12 @@ func begin(db *pgxpool.Pool, c async.Client) {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
-	if err := claim(ctx, db, s.instance, &s.credential); err != nil {
-		s.cancel()
-		s.close(internalError, "연결 소유권을 확인하지 못했습니다")
-		return
+	if !s.credential.delegated {
+		if err := claim(ctx, db, s.instance, &s.credential); err != nil {
+			s.cancel()
+			s.close(internalError, "연결 소유권을 확인하지 못했습니다")
+			return
+		}
 	}
 	sessions.Lock()
 	sessions.open[s.id] = s
@@ -148,16 +152,27 @@ func (s *session) receive(ctx context.Context, data []byte) (frame, error) {
 	// payload는 저장하고 나면 쓰지 않는다. 연결이 쥐고 있지 않게 한다.
 	s.request, s.reply = req, frame{}
 	s.request.Payload = nil
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	registered := s.registered
+	if s.credential.delegated {
+		var err error
+		if registered, err = enrolled(ctx, s.db, s.instance); err != nil {
+			return frame{}, err
+		}
+	}
 	c := tm.NewContext()
 	// 생성된 서버는 앞 메시지의 답을 쓴 뒤 다음 메시지를 넘긴다.
-	c.Set("connection", facts{"authenticated": true, "registered": s.registered, "idle": true})
+	c.Set("connection", facts{"authenticated": true, "registered": registered, "idle": true})
 	c.Set("message", facts{"text": true, "size": len(data), "json": obj, "type": req.Type, "version": req.Version, "fields": fields})
 	if !holds(c, policy.CheckingYocheongBateum) {
 		return refused(invalidFormat), nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	res, err := handle(ctx, s.db, s.instance, s.credential, s.registered, req)
+	// 위임 연결은 등록을 바꾸지 못한다.
+	if s.credential.delegated && req.Type != "publish" && req.Type != "ack" {
+		return refused("모르는 종류"), nil
+	}
+	res, err := handle(ctx, s.db, s.instance, s.credential, registered, req)
 	s.reply = res
 	return res, err
 }
@@ -192,8 +207,11 @@ func (s *session) answered() {
 	s.deliver()
 }
 
-// deliver는 확인을 기다리는 배달이 없으면 다음 한 건을 보낸다.
+// deliver는 확인을 기다리는 배달이 없으면 다음 한 건을 보낸다. 위임 연결에는 보내지 않는다.
 func (s *session) deliver() {
+	if s.credential.delegated {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.over.Load() || s.answering || !s.registered {
@@ -291,6 +309,9 @@ func Receive(c tm.Context, b tm.Backing) error {
 	}
 	ctx := tm.GoContext(c)
 	s, data := find(id), async.Frame(ctx)
+	if s != nil && s.credential.delegated && s.delegatedUsed.Swap(true) {
+		return service.New(403, invalidFormat, invalidFormat)
+	}
 	if s == nil || data == nil {
 		return errors.New("열린 연결의 메시지가 아닙니다")
 	}

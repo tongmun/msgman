@@ -123,7 +123,10 @@ func setup(ctx context.Context, db *pgxpool.Pool) error {
 				return err
 			}
 		}
-		return setupRetention(ctx, tx)
+		if err := setupRetention(ctx, tx); err != nil {
+			return err
+		}
+		return setupFileViews(ctx, tx)
 	})
 }
 
@@ -136,17 +139,17 @@ func lock(ctx context.Context, tx pgx.Tx, instance string) error {
 // 같은 인스턴스의 명령과 배달을 직렬화한다. 여기서는 승인 목록을 읽기만 한다.
 // 접속 후 승인 행이 바뀌면 새 요청에는 재인증이 필요하다.
 func authenticate(ctx context.Context, tx pgx.Tx, instance string, acred credential) (approval, error) {
-	if acred.generation <= 0 {
+	if acred.generation <= 0 && !acred.delegated {
 		return approval{}, nil
 	}
 	return authority(ctx, tx, instance, acred)
 }
 
-// 권한 인수 전의 세대 0은 claim에서만 허용한다.
+// 세대 0은 권한을 인수하기 전의 claim과, 세대를 차지하지 않는 위임 연결에만 허용한다.
 func authority(ctx context.Context, tx pgx.Tx, instance string, acred credential) (approval, error) {
 	var a approval
 	var s standing
-	if acred.cert != "" && !time.Now().Before(acred.until) {
+	if (acred.cert != "" || acred.delegated) && !time.Now().Before(acred.until) {
 		return a, nil
 	}
 	if err := lock(ctx, tx, instance); err != nil {
