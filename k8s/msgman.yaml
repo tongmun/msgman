@@ -1,0 +1,77 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: msgman, namespace: msgman}
+spec:
+  podSelector: {matchLabels: {app: msgman}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - {key: kubernetes.io/metadata.name, operator: In, values: [tongmun, mdman, pushman, auditman, frontman, gateman]}
+      ports: [{port: 8443, protocol: TCP}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: postgres}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}
+      ports: [{port: 5432, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: msgman, namespace: msgman}
+spec:
+  type: ClusterIP
+  selector: {app: msgman}
+  ports: [{name: wss, port: 8443, targetPort: wss}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: msgman, namespace: msgman}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: msgman}}
+  template:
+    metadata: {labels: {app: msgman}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: msgman
+          image: localhost:30500/msgman@sha256:6e248377bf899e76c3bba71a82e9b0da01d5923c3d17a0f5fd941f5965ca1948
+          args: [serve]
+          ports: [{name: wss, containerPort: 8443}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+          readinessProbe:
+            tcpSocket: {port: wss}
+            periodSeconds: 10
+          env:
+            - {name: PGHOST, value: postgres.postgres.svc}
+            - {name: PGDATABASE, value: tongmun}
+            - {name: PGUSER, value: msgman}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: msgman-db, key: password}}
+            - {name: MSGMAN_URL, value: 'wss://0.0.0.0:8443/ws'}
+            - {name: MSGMAN_UNACKED_FOR, value: 24h}
+            - {name: MSGMAN_TLS_CERT, value: /tls/tls.crt}
+            - {name: MSGMAN_TLS_KEY, value: /tls/tls.key}
+            - {name: MSGMAN_CLIENT_CA, value: /tls/ca.crt}
+          volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+      volumes:
+        - name: tls
+          secret: {secretName: msgman-tls, defaultMode: 0440}
