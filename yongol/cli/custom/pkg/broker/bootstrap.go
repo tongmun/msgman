@@ -35,6 +35,7 @@ GRANT SELECT(owner,message_id,file,status,store,size,started_at) ON tongmun.file
 GRANT SELECT,INSERT,UPDATE,DELETE ON tongmun.registrations,tongmun.messages,tongmun.deliveries TO msgman;
 GRANT SELECT,INSERT,UPDATE ON tongmun.ws_owners TO msgman;
 GRANT SELECT ON tongmun.file_publications,tongmun.file_readers TO tongmun;
+GRANT SELECT ON tongmun.device_approvals TO tongmun;
 GRANT SELECT,INSERT,UPDATE ON tongmun.users TO tongmun;
 GRANT SELECT,INSERT,DELETE,UPDATE(revoked_at) ON tongmun.web_sessions TO tongmun;
 GRANT SELECT,INSERT,UPDATE,DELETE ON tongmun.files,tongmun.user_mfa,tongmun.mfa_backup_codes,tongmun.key_requests TO tongmun;

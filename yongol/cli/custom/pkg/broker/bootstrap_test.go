@@ -53,6 +53,55 @@ func TestBootstrapConnectionBound(t *testing.T) {
 	})
 }
 
+// 통문은 기기 등록을 읽기만 하고 msgman은 읽지도 못한다. 재설치해도 같아야 한다.
+func TestBootstrapDeviceApprovalsReadOnly(t *testing.T) {
+	db := localPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE ROLE msgman; CREATE ROLE tongmun")
+	for range 2 {
+		exec(loginSQL)
+		exec(installGrants)
+	}
+	exec("INSERT INTO tongmun.device_approvals(instance,owner,token_hash,approval_revision,expires_at) VALUES('phone','user','synthetic','1',now()+interval '1 hour')")
+	for _, tc := range []struct{ role, query, code string }{
+		{"tongmun", "SELECT * FROM tongmun.device_approvals", ""},
+		{"tongmun", "INSERT INTO tongmun.device_approvals(instance,owner,token_hash,approval_revision,expires_at) VALUES('other','user','other','1',now()+interval '1 hour')", "42501"},
+		{"tongmun", "UPDATE tongmun.device_approvals SET revoked_at=now()", "42501"},
+		{"tongmun", "DELETE FROM tongmun.device_approvals", "42501"},
+		{"tongmun", "TRUNCATE tongmun.device_approvals", "42501"},
+		{"msgman", "SELECT * FROM tongmun.device_approvals", "42501"},
+	} {
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "SET LOCAL ROLE "+tc.role); err != nil {
+			t.Fatal(err)
+		}
+		tag, err := tx.Exec(ctx, tc.query)
+		if e := tx.Rollback(ctx); e != nil {
+			t.Fatal(e)
+		}
+		if tc.code == "" {
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("%s %s: rows=%d err=%v", tc.role, tc.query, tag.RowsAffected(), err)
+			}
+			continue
+		}
+		var pg *pgconn.PgError
+		if !errors.As(err, &pg) || pg.Code != tc.code {
+			t.Fatalf("%s %s: got %v want %s", tc.role, tc.query, err, tc.code)
+		}
+	}
+}
+
 func TestBootstrapRejectsPermanentFailures(t *testing.T) {
 	for _, cause := range []error{&pgconn.PgError{Code: "28P01"}, &pgconn.ParseConfigError{}, x509.UnknownAuthorityError{}, errors.New("unknown")} {
 		calls := 0
