@@ -215,3 +215,35 @@ func TestObservation(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseWaitsForSocket(t *testing.T) {
+	db := isolatedPool(t)
+	path := filepath.Join(t.TempDir(), "late")
+	t.Setenv("PGHOST", path)
+	t.Setenv("PGDATABASE", "postgres")
+	t.Setenv("PGUSER", "postgres")
+	t.Setenv("PGSSLMODE", "disable")
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if p, e := database(ctx); e == nil || ctx.Err() == nil {
+		if p != nil {
+			p.Close()
+		}
+		t.Fatalf("기한 전 종료: %v", e)
+	}
+	ready := make(chan error, 1)
+	go func() { time.Sleep(150 * time.Millisecond); ready <- os.Symlink(db.Config().ConnConfig.Host, path) }()
+	ctx2, stop := context.WithTimeout(context.Background(), 6*time.Second)
+	defer stop()
+	p, e := database(ctx2)
+	if err := <-ready; err != nil {
+		t.Fatal(err)
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer p.Close()
+	if err := p.Ping(ctx2); err != nil {
+		t.Fatal(err)
+	}
+}

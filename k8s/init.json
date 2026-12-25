@@ -441,6 +441,13 @@
                     "name": "wss"
                   }
                 ],
+                "startupProbe": {
+                  "failureThreshold": 15,
+                  "periodSeconds": 2,
+                  "tcpSocket": {
+                    "port": "wss"
+                  }
+                },
                 "readinessProbe": {
                   "periodSeconds": 10,
                   "tcpSocket": {

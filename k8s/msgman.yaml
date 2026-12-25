@@ -57,6 +57,10 @@ spec:
           resources:
             requests: {cpu: 25m, memory: 32Mi}
             limits: {cpu: 500m, memory: 192Mi}
+          startupProbe:
+            tcpSocket: {port: wss}
+            periodSeconds: 2
+            failureThreshold: 15
           readinessProbe:
             tcpSocket: {port: wss}
             periodSeconds: 10

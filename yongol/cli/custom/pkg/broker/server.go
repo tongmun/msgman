@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tm "github.com/tangine/tangine/go/pkg/tangine"
 
@@ -44,6 +45,26 @@ func database(ctx context.Context) (*pgxpool.Pool, error) {
 	}
 	c, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	// 새 파드에서 Service가 실제로 연결될 때까지 기다린다. 설치 SQL 자체는 재시도하지 않는다.
+	for {
+		attempt, done := context.WithTimeout(c, 2*time.Second)
+		e = pool.Ping(attempt)
+		done()
+		if e == nil {
+			break
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(e, &pgErr) && pgErr.Code != "57P03" {
+			pool.Close()
+			return nil, errors.New("PostgreSQL 연결 거부")
+		}
+		select {
+		case <-c.Done():
+			pool.Close()
+			return nil, errors.New("PostgreSQL 준비 대기 종료")
+		case <-time.After(time.Second):
+		}
+	}
 	if setup(c, pool) != nil {
 		pool.Close()
 		return nil, errors.New("PostgreSQL 초기화 실패")
