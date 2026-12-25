@@ -100,7 +100,9 @@ func bootstrapConnect(ctx context.Context, connect func(context.Context, string)
 	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	reason := "연결 전 중단"
-	for wait.Err() == nil {
+	// 타이머가 같은 순간에 깨어나도 전체 기한 이후 연결을 시작하지 않는다.
+	deadline, _ := wait.Deadline()
+	for wait.Err() == nil && time.Now().Before(deadline) {
 		attempt, done := context.WithTimeout(wait, 2*time.Second)
 		db, err := connect(attempt, "")
 		done()
