@@ -25,9 +25,11 @@ var statusSource string
 var statusTemplate = template.Must(template.New("status").Parse(ui.Render(statusSource)))
 
 type statusView struct {
-	Observed                 string
-	Live                     bool
-	Connected, Waiting, Sent int64
+	Observed                    string
+	Live                        bool
+	Connected, Waiting, Sent    int64
+	Accepted, Confirmed         int64
+	LastAccepted, LastConfirmed string
 }
 
 // 통문 로컬 리스너가 채운 값만 받는다. 8080의 발신 파드는 NetworkPolicy가 제한한다.
@@ -51,9 +53,13 @@ func readStatus(ctx context.Context, db *pgxpool.Pool) (statusView, error) {
  SELECT to_char(statement_timestamp() AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS'),
   EXISTS (SELECT 1 FROM tongmun.trman_runtime WHERE singleton AND observed_at >= statement_timestamp()-interval '6 seconds'),
   (SELECT count(*) FROM tongmun.ws_owners WHERE registered_until > statement_timestamp()),
+  (SELECT count(*) FROM tongmun.messages WHERE accepted_at >= statement_timestamp()-interval '1 hour'),
+  (SELECT count(*) FROM tongmun.deliveries WHERE acked_at >= statement_timestamp()-interval '1 hour'),
+  COALESCE((SELECT to_char(max(accepted_at) AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS') FROM tongmun.messages),''),
+  COALESCE((SELECT to_char(max(acked_at) AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI:SS') FROM tongmun.deliveries),''),
   count(*) FILTER(WHERE d.delivered_at IS NULL), count(d.delivered_at)
  FROM tongmun.deliveries d JOIN tongmun.messages m USING(publisher,id)
- WHERE d.acked_at IS NULL AND NOT `+late("$1"), unackedFor).Scan(&v.Observed, &v.Live, &v.Connected, &v.Waiting, &v.Sent)
+ WHERE d.acked_at IS NULL AND NOT `+late("$1"), unackedFor).Scan(&v.Observed, &v.Live, &v.Connected, &v.Accepted, &v.Confirmed, &v.LastAccepted, &v.LastConfirmed, &v.Waiting, &v.Sent)
 	return v, err
 }
 

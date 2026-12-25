@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>메시지 중개 현황 · 통문</title>
+<title>MsgMan · 통문</title>
+<link rel="icon" href="data:image/png;base64,{{TONGMUN_FAVICON}}">
 <style>/*TONGMUN_UI*/</style>
 </head><body><main class="shell">
 <header class="top">{{TONGMUN_HOME}}<small class="tm-muted">MsgMan · 읽기 전용</small></header>
-<section class="tm-heading"><h1>메시지 중개 현황</h1><a class="button" href="/msgman/">새로고침</a></section>
-<p class="tm-muted">{{.Observed}} KST 기준</p>
+<section class="tm-heading"><h1>MsgMan</h1><a class="button" href="/msgman/">새로고침</a></section>
+<p class="tm-muted">메시지 중개 현황 · {{.Observed}} KST 기준</p>
 <article class="tm-list">
 <details{{if not .Live}} open{{end}}>
 <summary><b>중개 서버</b><span></span><span></span>{{if .Live}}<em>신호 확인</em>{{else}}<em class="tm-error">신호 없음</em>{{end}}</summary>
@@ -14,7 +15,7 @@
 </details>
 <details>
 <summary><b>연결된 토문</b><span></span><span></span><em>{{.Connected}}개</em></summary>
-<div><p>등록을 마치고 최근 6초 안에 연결을 유지한 토문 수입니다.</p></div>
+<div><p>현재 연결 등록이 유효한 토문 수입니다.</p></div>
 </details>
 <details>
 <summary><b>전송 대기</b><span></span><span></span><em>{{.Waiting}}건</em></summary>
@@ -23,6 +24,18 @@
 <details>
 <summary><b>수신 확인 대기</b><span></span><span></span><em>{{.Sent}}건</em></summary>
 <div><p>전송했으나 받는 토문의 확인이 오지 않은 배달입니다.</p></div>
+</details>
+</article>
+<h2>최근 1시간</h2>
+<p class="tm-muted">메시지는 한 번만 세고 수신 확인은 받는 토문마다 셉니다.</p>
+<article class="tm-list">
+<details open>
+<summary><b>메시지 접수</b><span></span><span></span><em>{{.Accepted}}건</em></summary>
+<div>마지막 접수 · {{if .LastAccepted}}{{.LastAccepted}} KST{{else}}보관 중인 기록 없음{{end}}</div>
+</details>
+<details open>
+<summary><b>수신 확인</b><span></span><span></span><em>{{.Confirmed}}건</em></summary>
+<div>마지막 수신 확인 · {{if .LastConfirmed}}{{.LastConfirmed}} KST{{else}}보관 중인 기록 없음{{end}}<p>수신 확인은 후속 업무의 완료를 뜻하지 않습니다.</p></div>
 </details>
 </article>
 </main></body></html>

@@ -51,7 +51,7 @@ func TestStatusAggregates(t *testing.T) {
 	db := localPool(t)
 	ctx := t.Context()
 	v, err := readStatus(ctx, db)
-	if err != nil || v.Live || v.Connected+v.Waiting+v.Sent != 0 || v.Observed == "" {
+	if err != nil || v.Live || v.Connected+v.Waiting+v.Sent != 0 || v.Observed == "" || v.LastAccepted != "" || v.LastConfirmed != "" {
 		t.Fatal(v, err)
 	}
 	_, err = db.Exec(ctx, `
@@ -68,11 +68,11 @@ func TestStatusAggregates(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err = readStatus(ctx, db)
-	if err != nil || !v.Live || v.Connected != 1 || v.Waiting != 1 || v.Sent != 1 {
+	if err != nil || !v.Live || v.Connected != 1 || v.Waiting != 1 || v.Sent != 1 || v.Accepted != 4 || v.Confirmed != 1 || v.LastAccepted == "" || v.LastConfirmed == "" {
 		t.Fatal(v, err)
 	}
 	html, csp, err := renderStatus(v)
-	if err != nil || strings.Contains(html, "private-") || strings.Contains(html, "{{TONGMUN") || !strings.Contains(html, "통문 홈") || !strings.Contains(html, "신호 확인") {
+	if err != nil || strings.Contains(html, "private-") || strings.Contains(html, "{{TONGMUN") || !strings.Contains(html, "통문 홈") || !strings.Contains(html, "신호 확인") || !strings.Contains(html, "<h1>MsgMan</h1>") || !strings.Contains(html, "최근 1시간") {
 		t.Fatal("unsafe or missing content", err)
 	}
 	_, rest, _ := strings.Cut(html, "<style>")
