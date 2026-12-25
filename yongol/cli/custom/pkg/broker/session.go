@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	tm "github.com/tangine/tangine/go/pkg/tangine"
 	service "github.com/tangine/tangstd/go/pkg/errors"
@@ -37,25 +38,27 @@ const (
 type session struct {
 	id, instance string
 	credential   credential
+	wake         chan struct{}
 	db           *pgxpool.Pool
 	ctx          context.Context // 연결이 닫히면 끝난다
 	cancel       context.CancelFunc
 	over         atomic.Bool // 새 접속에 밀렸거나 닫혔다. 이 뒤로는 저장소를 건드리지 않는다
 
 	// mu는 이 연결의 저장소 작업을 하나씩 하게 한다. 아래 값도 지킨다.
-	mu         sync.Mutex
-	answering  bool // 기록은 끝났고 답은 아직 나가지 않았다. 그동안은 배달하지 않는다
-	registered bool // registered를 보냈고 unregistered는 보내지 않았다
-	pending    frame
-	request    frame
-	reply      frame
+	mu             sync.Mutex
+	answering      bool // 기록은 끝났고 답은 아직 나가지 않았다. 그동안은 배달하지 않는다
+	registered     bool // registered를 보냈고 unregistered는 보내지 않았다
+	pending        frame
+	recheckPending time.Time
+	request        frame
+	reply          frame
 }
 
-// sessions는 열린 연결이다. named는 이름마다 가장 새 연결 하나다.
+// sessions에는 이 서버의 열린 연결만 둔다. 계정별 소유권은 DB에서 확인한다.
 var sessions = struct {
 	sync.Mutex
-	open, named map[string]*session
-}{open: map[string]*session{}, named: map[string]*session{}}
+	open map[string]*session
+}{open: map[string]*session{}}
 
 func find(id string) *session {
 	sessions.Lock()
@@ -63,25 +66,22 @@ func find(id string) *session {
 	return sessions.open[id]
 }
 
-// begin은 새 연결을 그 이름의 연결로 삼고 앞의 것을 닫는다.
+// begin은 새 연결에 세대를 부여한다. 이전 연결은 다음 권한 검사에서 닫힌다.
 func begin(db *pgxpool.Pool, c async.Client) {
-	s := &session{id: c.ID, db: db}
+	s := &session{id: c.ID, db: db, wake: make(chan struct{}, 1)}
 	s.instance, _ = c.Facts["instance"].(string)
 	s.credential, _ = c.Facts["credential"].(credential)
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	// 앞의 것이 멈출 때까지 쥔다. 이 연결을 또 밀어낸 접속도 거기까지 기다린다.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	sessions.Lock()
-	old := sessions.named[s.instance]
-	sessions.open[s.id], sessions.named[s.instance] = s, s
-	sessions.Unlock()
-	if old != nil {
-		old.close(policyViolation, "같은 이름의 새 접속이 왔습니다")
-		// 진행 중인 저장소 작업만 기다린다. 앞의 상대가 닫기에 답하지 않아도 새 접속은 늦어지지 않는다.
-		old.mu.Lock()
-		old.mu.Unlock()
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	if err := claim(ctx, db, s.instance, &s.credential); err != nil {
+		s.cancel()
+		s.close(internalError, "연결 소유권을 확인하지 못했습니다")
+		return
 	}
+	sessions.Lock()
+	sessions.open[s.id] = s
+	sessions.Unlock()
 	go s.watch()
 }
 
@@ -89,9 +89,6 @@ func end(c async.Client) {
 	sessions.Lock()
 	s := sessions.open[c.ID]
 	delete(sessions.open, c.ID)
-	if s != nil && sessions.named[s.instance] == s {
-		delete(sessions.named, s.instance)
-	}
 	sessions.Unlock()
 	if s != nil {
 		s.over.Store(true)
@@ -128,6 +125,8 @@ func (s *session) watch() {
 		select {
 		case <-s.ctx.Done():
 			return
+		case <-s.wake:
+			s.deliver()
 		case <-tick.C:
 			if !s.alive() {
 				return
@@ -197,11 +196,26 @@ func (s *session) answered() {
 func (s *session) deliver() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.over.Load() || s.answering || !s.registered || s.pending.ID != "" {
+	if s.over.Load() || s.answering || !s.registered {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
+	if s.pending.ID != "" {
+		if time.Now().Before(s.recheckPending) {
+			return
+		}
+		waiting, err := s.waiting(ctx)
+		if err != nil {
+			s.close(internalError, "미확인 배달 상태를 확인하지 못했습니다")
+			return
+		}
+		if waiting {
+			s.recheckPending = time.Now().Add(recheck)
+			return
+		}
+		s.pending = frame{}
+	}
 	f, err := next(ctx, s.db, s.instance, s.credential)
 	if err != nil {
 		s.close(internalError, "배달을 꺼내지 못했습니다")
@@ -210,13 +224,33 @@ func (s *session) deliver() {
 	if f.ID == "" || !s.alive() {
 		return
 	}
-	if sent, err := relay.Hub.Send(ctx, s.id, "Deliver", delivery(f)); err != nil || !sent {
+	// 배달을 골라낸 직후에 세대가 바뀔 수 있다. 송신 큐에 넣을 때까지 인수와 같은 잠금을 쓴다.
+	sent := false
+	err = transact(ctx, s.db, func(tx pgx.Tx) error {
+		acl, err := authenticate(ctx, tx, s.instance, s.credential)
+		if err != nil || !acl.valid {
+			return err
+		}
+		sent, err = relay.Hub.Send(ctx, s.id, "Deliver", delivery(f))
+		return err
+	})
+	if err != nil || !sent {
 		sendFailures.Add(1)
 		s.close(internalError, "배달을 보내지 못했습니다")
 		return
 	}
 	f.Payload = nil
 	s.pending = f
+	s.recheckPending = time.Now().Add(recheck)
+}
+
+// ACK 없이 세션이 살아 있어도 보존 기한이 지난 한 건에 나머지가 갇히지 않는다.
+func (s *session) waiting(ctx context.Context) (bool, error) {
+	var open bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tongmun.deliveries d JOIN tongmun.messages m USING(publisher,id)
+     WHERE d.instance=$1 AND d.publisher=$2 AND d.id=$3 AND d.acked_at IS NULL AND NOT `+late("$4")+`)`,
+		s.instance, s.pending.Publisher, s.pending.ID, unackedFor).Scan(&open)
+	return open, err
 }
 
 func delivery(f frame) map[string]any {

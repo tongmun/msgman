@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -64,6 +65,8 @@ func listen(raw string) (addr string, secure bool, err error) {
 
 // opening은 Open이 갖춘 저장소다. Close가 닫는다.
 var opening *pgxpool.Pool
+var stopWorkers context.CancelFunc
+var workers sync.WaitGroup
 
 // Open은 저장소를 갖추고, 생성된 서버가 듣기 시작하기 전에 듣는 주소와 연결의 승인·배달을 건다.
 // 평문은 로컬 시험 때만 쓴다.
@@ -94,7 +97,10 @@ func Open(c tm.Context, _ tm.Backing) error {
 		return err
 	}
 	opening = db
-	go keep(ctx, db)
+	workerCtx, stop := context.WithCancel(ctx)
+	stopWorkers = stop
+	workers.Go(func() { keep(workerCtx, db) })
+	workers.Go(func() { follow(workerCtx, db.Config().ConnConfig) })
 	serve.OnListen(func(l *serve.Listener) error {
 		if l.Name == "ws" {
 			l.Addr, l.Plain = addr, !secure
@@ -116,6 +122,8 @@ func Open(c tm.Context, _ tm.Backing) error {
 }
 
 func Close(tm.Context, tm.Backing) error {
+	stopWorkers()
+	workers.Wait()
 	opening.Close()
 	return nil
 }
@@ -142,6 +150,7 @@ func approve(db *pgxpool.Pool, r *http.Request, client map[string]any) error {
 }
 
 type credential struct {
+	generation      int64
 	revision        string
 	hash, cert, uri string
 	until           time.Time
@@ -191,7 +200,7 @@ func (a *credential) identity(ctx context.Context, db *pgxpool.Pool) (string, er
 	defer cancel()
 	var id, revision string
 	var s standing
-	err := db.QueryRow(c, `SELECT instance,xmin::text,`+standingColumns+` FROM tongmun.approvals WHERE `+matchCredential, a.hash, a.uri, a.cert).Scan(append([]any{&id, &revision}, s.fields()...)...)
+	err := db.QueryRow(c, `SELECT instance,xmin::text,`+standingColumns+` FROM tongmun.approvals a WHERE ($4::bigint=0 OR EXISTS (SELECT 1 FROM tongmun.ws_owners w WHERE w.instance=a.instance AND w.generation=$4)) AND `+matchCredential, a.hash, a.uri, a.cert, a.generation).Scan(append([]any{&id, &revision}, s.fields()...)...)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}

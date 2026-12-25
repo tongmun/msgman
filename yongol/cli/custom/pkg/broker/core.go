@@ -336,6 +336,9 @@ func publish(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, in
 			targets, req.Publisher, req.ID); err != nil {
 			return frame{}, err
 		}
+		if _, err := tx.Exec(ctx, deliverySignal); err != nil {
+			return frame{}, err
+		}
 	}
 	return accepted, nil
 }

@@ -76,13 +76,17 @@ ALTER TABLE tongmun.messages ADD COLUMN IF NOT EXISTS reply_publisher text;
 ALTER TABLE tongmun.messages ADD COLUMN IF NOT EXISTS reply_id text CHECK ((reply_publisher IS NULL) = (reply_id IS NULL));
 CREATE INDEX IF NOT EXISTS deliveries_unacked ON tongmun.deliveries (instance) WHERE acked_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS tongmun.ws_owners (
+    instance TEXT PRIMARY KEY REFERENCES tongmun.approvals (instance) ON DELETE CASCADE,
+    generation BIGINT NOT NULL CHECK (generation > 0)
+);
 ` + filesSchema
 
 // 일반 실행 역할에는 표를 바꿀 권한이 없으므로 다 갖췄으면 schema를 돌리지 않는다.
 const complete = `
 SELECT to_regclass('tongmun.approvals') IS NOT NULL AND to_regclass('tongmun.registrations') IS NOT NULL
    AND to_regclass('tongmun.messages') IS NOT NULL AND to_regclass('tongmun.deliveries') IS NOT NULL
-   AND to_regclass('tongmun.files') IS NOT NULL
+   AND to_regclass('tongmun.files') IS NOT NULL AND to_regclass('tongmun.ws_owners') IS NOT NULL
    AND to_regclass('tongmun.users') IS NOT NULL AND to_regclass('tongmun.deliveries_unacked') IS NOT NULL
    AND (SELECT count(*) = 4 FROM pg_attribute WHERE NOT attisdropped AND (
         attrelid = to_regclass('tongmun.approvals') AND attname IN ('owner','file_limit') OR
@@ -132,6 +136,14 @@ func lock(ctx context.Context, tx pgx.Tx, instance string) error {
 // 같은 인스턴스의 명령과 배달을 직렬화한다. 여기서는 승인 목록을 읽기만 한다.
 // 접속 후 승인 행이 바뀌면 새 요청에는 재인증이 필요하다.
 func authenticate(ctx context.Context, tx pgx.Tx, instance string, acred credential) (approval, error) {
+	if acred.generation <= 0 {
+		return approval{}, nil
+	}
+	return authority(ctx, tx, instance, acred)
+}
+
+// 권한 인수 전의 세대 0은 claim에서만 허용한다.
+func authority(ctx context.Context, tx pgx.Tx, instance string, acred credential) (approval, error) {
 	var a approval
 	var s standing
 	if acred.cert != "" && !time.Now().Before(acred.until) {
@@ -143,7 +155,7 @@ func authenticate(ctx context.Context, tx pgx.Tx, instance string, acred credent
 	err := tx.QueryRow(ctx, `
 		SELECT publish, subscribe, file_limit, CASE WHEN isfinite(expires_at) THEN expires_at END, `+standingColumns+`
 		FROM tongmun.approvals
-		WHERE instance = $4 AND xmin::text=$5 AND `+matchCredential, acred.hash, acred.uri, acred.cert, instance, acred.revision).
+		WHERE instance = $4 AND xmin::text=$5 AND ($6::bigint=0 OR EXISTS (SELECT 1 FROM tongmun.ws_owners WHERE instance=$4 AND generation=$6)) AND `+matchCredential, acred.hash, acred.uri, acred.cert, instance, acred.revision, acred.generation).
 		Scan(append([]any{&a.publish, &a.subscribe, &a.fileLimit, &a.expires}, s.fields()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return approval{}, nil
@@ -206,4 +218,28 @@ func sameJSON(a, b []byte) (bool, error) {
 		}
 	}
 	return reflect.DeepEqual(x, y), nil
+}
+
+// claim은 유효한 새 연결에 다음 세대를 내준다. 접속·발행·수신확인은 같은 인스턴스 잠금을 쓴다.
+// 연결이 끊겨도 행은 유지한다. 종료가 늦은 옛 연결은 새 세대를 건드리지 않는다.
+func claim(ctx context.Context, db *pgxpool.Pool, instance string, cred *credential) error {
+	if cred.generation != 0 || cred.revision == "" {
+		return errors.New("승인되지 않은 접속")
+	}
+	var generation int64
+	err := transact(ctx, db, func(tx pgx.Tx) error {
+		acl, err := authority(ctx, tx, instance, *cred)
+		if err != nil {
+			return err
+		}
+		if !acl.valid {
+			return errors.New("접속 승인 만료")
+		}
+		return tx.QueryRow(ctx, `INSERT INTO tongmun.ws_owners AS w (instance,generation)
+ VALUES ($1,1) ON CONFLICT (instance) DO UPDATE SET generation=w.generation+1 RETURNING generation`, instance).Scan(&generation)
+	})
+	if err == nil {
+		cred.generation = generation
+	}
+	return err
 }

@@ -41,7 +41,7 @@ func TestRoutingFormat(t *testing.T) {
 }
 
 // 임시 디렉터리 안의 Unix 소켓만 열어 실제 사용자 DB와 분리한다.
-func localPool(t *testing.T) *pgxpool.Pool {
+func isolatedPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	bins, _ := filepath.Glob("/usr/lib/postgresql/*/bin")
 	if len(bins) == 0 || os.Geteuid() == 0 {
@@ -71,7 +71,12 @@ func localPool(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if err = setup(context.Background(), db); err != nil {
+	return db
+}
+
+func localPool(t *testing.T) *pgxpool.Pool {
+	db := isolatedPool(t)
+	if err := setup(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -96,6 +101,9 @@ func TestRoutingAndRedelivery(t *testing.T) {
 	for _, name := range []string{"sender", "a", "b", "other"} {
 		ac := credential{hash: digest([]byte(name))}
 		if err := db.QueryRow(ctx, `INSERT INTO tongmun.approvals(instance,token_hash,expires_at,publish,subscribe) VALUES ($1,$2,now()+interval '1 hour','{task,empty}','{task}') RETURNING xmin::text`, name, ac.hash).Scan(&ac.revision); err != nil {
+			t.Fatal(err)
+		}
+		if err := claim(ctx, db, name, &ac); err != nil {
 			t.Fatal(err)
 		}
 		creds[name] = ac
@@ -134,6 +142,9 @@ func TestRoutingAndRedelivery(t *testing.T) {
 		takeOne(name, "")
 	}
 	f := takeOne("a", "one")
+	if open, err := (&session{db: db, instance: "a", pending: f}).waiting(ctx); err != nil || !open {
+		t.Fatalf("missing open delivery: %v", err)
+	}
 	if f.Kind != "command" || f.Recipient != "a" {
 		t.Fatal("routing metadata lost")
 	}
@@ -178,6 +189,14 @@ func TestRoutingAndRedelivery(t *testing.T) {
 	if err := db.QueryRow(ctx, healthSQL).Scan(&h.late, &h.peak, &h.pairs); err != nil || h.pairs != 1 || h.peak != 7 {
 		t.Fatalf("observation %+v %v", h, err)
 	}
+	old := takeOne("a", "0")
+	if _, err := db.Exec(ctx, "UPDATE tongmun.messages SET accepted_at=now()-interval '8 days' WHERE id='0'"); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := (&session{db: db, instance: "a", pending: old}).waiting(ctx); err != nil || open {
+		t.Fatalf("still pending: %v", err)
+	}
+	takeOne("a", "1")
 }
 
 func TestObservation(t *testing.T) {
