@@ -23,7 +23,7 @@ JOIN tongmun.deliveries d USING (publisher,id)
 JOIN tongmun.approvals a ON a.instance=d.instance
 LEFT JOIN tongmun.registrations r ON r.instance=d.instance
 WHERE m.cleared_at IS NULL AND d.expired_at IS NULL
- AND a.revoked_at IS NULL AND a.expires_at > statement_timestamp() AND m.topic = ANY(a.subscribe)
+ AND ` + currentLease + ` AND a.revoked_at IS NULL AND a.expires_at > statement_timestamp() AND m.topic = ANY(a.subscribe)
  AND (m.recipient='' OR m.recipient=d.instance)
  AND (m.reply_publisher IS NULL OR m.reply_publisher=d.instance)
  AND EXISTS(SELECT 1 FROM tongmun.files f WHERE f.owner=m.publisher AND f.message_id=m.id

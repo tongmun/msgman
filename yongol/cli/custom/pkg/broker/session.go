@@ -160,6 +160,7 @@ func (s *session) receive(ctx context.Context, data []byte) (frame, error) {
 	// payload는 저장하고 나면 쓰지 않는다. 연결이 쥐고 있지 않게 한다.
 	s.request, s.reply = req, frame{}
 	s.request.Payload = nil
+	s.request.SubscriptionRules = nil
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	registered := s.registered

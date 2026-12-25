@@ -24,3 +24,25 @@
 Job 성공 후에만 통문·MsgMan·TRMan을 기동한다. 통문의 로그인 스키마가 미완성인 경우 실행 계정의 DDL 권한 부족으로 기동이 실패할 수 있다. 실행 계정에 권한을 추가하지 말고 설치 결과를 확인한다. TCP 준비 상태와 실제 구독 등록은 별개다. 검증용 신원이 AuditMan에 지정 발행한 뒤 회신과 ACK를 확인한다. 신규 대상은 별도로 네트워크 정책을 검토한다.
 
 설치 SQL을 변경할 때는 통문 로그인 스키마 및 두 저장소의 등록 SQL과 [내장본](../yongol/cli/custom/pkg/broker/bootstrap_sql.go)을 함께 대조하고 이미지를 다시 고정한다.
+
+## TRMan 관리 신원
+
+고정 초기 신원 세 개의 승인과 TRMan에서 추가하는 관리 신원을 구분한다. 추가 신원에는 RoleMan이 확정한 정책 버전과 기한이 필요하다. 관리자는 [등록 연동 SQL](trman.sql)에서 승인 표식, 기한 뷰, 파일 읽기 뷰, 등록·회수 함수와 실행 권한을 한 트랜잭션으로 적용한다. 기존 설치판 다이제스트에는 소스 변경이 자동 반영되지 않는다. 운영 적용 전에는 소스와 이미지가 같은 판인지 확인한다.
+
+## TRMan 자체 수신 신원의 별도 승인
+
+기본 설치는 TRMan의 WSS 신원을 등록하지 않는다. 운영자가 대상 인증서 URI와 유효 기한을 따로 승인한 경우에만 관리 계정으로 다음 예시를 적용한다. `approved_until`은 승인 기록의 실제 종료 시각으로 지정하는 psql 변수다. 기존 신원을 덮어쓰지 않으며 승인 전에 실행하지 않는다.
+
+```sql
+INSERT INTO tongmun.approvals
+  (instance, cert_uri, expires_at, publish, subscribe, file_limit)
+SELECT 'trman', 'spiffe://tongmun.com/ns/trman/sa/trman',
+       expiry, '{}'::text[], ARRAY['task.requested'], 0
+FROM (SELECT :'approved_until'::timestamptz AS expiry) AS approval
+WHERE isfinite(expiry) AND expiry > clock_timestamp()
+RETURNING instance, expires_at, publish, subscribe, file_limit;
+```
+
+반환 행이 정확히 하나인지 확인한다. 발행 권한은 없다. 별도로 허가한 발행자만 `task.requested` 발행 권한을 갖게 하고, TRMan은 업무를 수행하기 전에 발행자와 승인 내용을 다시 확인한다. MsgMan은 해당 주제에서 `kind=command`, `recipient=trman`인 메시지만 TRMan에 전달한다. 전역 명령이나 보고, 통문 위임 연결은 이 수신 경로를 사용할 수 없다. 이 수동 신원은 TRMan이 자신을 자동 등록하거나 갱신하는 데 쓰지 않는다.
+
+등록 대상 이름에서 `roleman`은 예약어다. 기존 대상과 충돌하면 설치 트랜잭션을 중단하므로 운영자가 먼저 해당 등록을 검토한다. 설치 시 `trman.tasks`에 대해 실행 역할 `trman`에는 조회·삽입과 `policy_version`, `state` 열의 갱신만 부여한다.

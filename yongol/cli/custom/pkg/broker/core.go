@@ -138,6 +138,7 @@ func candidates(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval,
 		WHERE d.instance = $1 AND d.acked_at IS NULL AND (d.pending OR NOT $3)
 		  AND m.topic = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.subscribe ELSE r.subscribe END) AND m.topic = ANY ($2::text[])
 		  AND (m.recipient = '' OR m.recipient = $1)
+          AND ($1 <> 'trman' OR (m.kind='command' AND m.topic='task.requested' AND m.recipient='trman'))
           AND (m.reply_publisher IS NULL OR m.reply_publisher = $1)
 		  AND ($4 = '' OR m.reply_publisher = $1 AND m.reply_id = $4)
 		  AND NOT `+late("$6")+`
@@ -204,12 +205,25 @@ func register(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, i
 			reason{"발행 주제 권한 없음", policy.CheckingBalhaengJujeGwonhanEopeum},
 			reason{"구독 주제 권한 없음", policy.CheckingGudokJujeGwonhanEopeum})
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO tongmun.registrations (instance, publish, subscribe) VALUES ($1, $2, $3)
-		ON CONFLICT (instance) DO UPDATE
-		SET publish = EXCLUDED.publish, subscribe = EXCLUDED.subscribe, registered_at = now()`,
-		instance, req.Publish, req.Subscribe); err != nil {
+	if acl.personalKey && req.SubscriptionRules != nil {
+		return refused(invalidFormat), nil
+	}
+	rules, err := registrationRules(req)
+	if err != nil {
+		return refused(invalidFormat), nil
+	}
+	// 구형 등록이 재접속할 때 이미 적용한 조건을 소리 없이 지우면 안 된다.
+	result, err := tx.Exec(ctx, `
+  INSERT INTO tongmun.registrations (instance, publish, subscribe, subscription_rules) VALUES ($1,$2,$3,$4)
+  ON CONFLICT (instance) DO UPDATE
+  SET publish=EXCLUDED.publish, subscribe=EXCLUDED.subscribe, subscription_rules=EXCLUDED.subscription_rules, registered_at=now()
+  WHERE $5 OR tongmun.registrations.subscription_rules='{}'::jsonb`,
+		instance, req.Publish, req.Subscribe, rules, req.SubscriptionRules != nil)
+	if err != nil {
 		return frame{}, err
+	}
+	if result.RowsAffected() != 1 {
+		return refused(invalidFormat), nil
 	}
 	// 같은 연결의 재등록은 이미 보낸 배달을 다시 보내지 않는다.
 	if !registered {
@@ -313,7 +327,7 @@ func publish(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, in
 	if req.ReplyTo != nil {
 		replyPublisher, replyID = &req.ReplyTo.Publisher, &req.ReplyTo.ID
 	}
-	targets, err := recipients(ctx, tx, req.Topic, req.ReplyTo, req.Recipient)
+	targets, err := recipients(ctx, tx, req)
 	if err != nil {
 		return frame{}, err
 	}
@@ -354,27 +368,34 @@ func publish(ctx context.Context, tx pgx.Tx, c tangine.Context, acl approval, in
 }
 
 // recipients는 새 발행의 전달 기록을 만들 인스턴스다. 답이면 요청한 인스턴스 하나만 따진다.
-func recipients(ctx context.Context, tx pgx.Tx, topic string, replyTo *ref, recipient string) ([]string, error) {
+func recipients(ctx context.Context, tx pgx.Tx, req frame) ([]string, error) {
+	topic, replyTo, recipient := req.Topic, req.ReplyTo, req.Recipient
 	requester := recipient
 	if replyTo != nil {
 		requester = replyTo.Publisher
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT a.instance, $1 = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.subscribe ELSE r.subscribe END), $1 = ANY (a.subscribe), `+standingColumns+`
+		SELECT a.instance, $1 = ANY (CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN a.subscribe ELSE r.subscribe END), $1 = ANY (a.subscribe),
+      CASE WHEN a.owner IS NOT NULL AND a.token_hash IS NOT NULL THEN NULL
+           WHEN jsonb_typeof(r.subscription_rules) <> 'object' OR r.subscription_rules IS NULL THEN 'null'::jsonb
+           ELSE r.subscription_rules -> $1::text END, `+standingColumns+`
 		FROM tongmun.approvals a
 		LEFT JOIN tongmun.registrations r USING (instance)
 		WHERE ($2 = '' OR a.instance = $2) AND (r.instance IS NOT NULL OR (a.owner IS NOT NULL AND a.token_hash IS NOT NULL))
-		ORDER BY a.instance`, topic, requester)
+		  AND (a.instance <> 'trman' OR ($1='task.requested' AND $2='trman' AND $3='command'))
+		ORDER BY a.instance`, topic, requester, req.Kind)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var targets []string
+	var payload map[string]json.RawMessage
 	for rows.Next() {
 		var target string
 		var subscribed, allowed bool
+		var raw []byte
 		var s standing
-		if err := rows.Scan(append([]any{&target, &subscribed, &allowed}, s.fields()...)...); err != nil {
+		if err := rows.Scan(append([]any{&target, &subscribed, &allowed, &raw}, s.fields()...)...); err != nil {
 			return nil, err
 		}
 		c := tangine.NewContext()
@@ -383,6 +404,23 @@ func recipients(ctx context.Context, tx pgx.Tx, topic string, replyTo *ref, reci
 			"reply": replyTo != nil, "requester": target == requester,
 		})
 		if holds(c, policy.CheckingJeondalGirokDaesang) {
+			if raw != nil {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if payload == nil {
+					if err := json.Unmarshal(req.Payload, &payload); err != nil || payload == nil {
+						return nil, invalid
+					}
+				}
+				ok, err := subscriptionMatches(raw, req, payload)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					continue
+				}
+			}
 			targets = append(targets, target)
 		}
 	}
@@ -396,7 +434,9 @@ func acknowledge(ctx context.Context, tx pgx.Tx, c tangine.Context, instance str
 		       m.reply_publisher IS NOT NULL, m.reply_publisher IS NOT DISTINCT FROM d.instance
 		FROM tongmun.deliveries d
 		JOIN tongmun.messages m USING (publisher, id)
+		JOIN tongmun.approvals a ON a.instance=d.instance
 		WHERE d.instance = $1 AND d.publisher = $2 AND d.id = $3
+		  AND (NOT a.roleman_managed OR m.topic=ANY(a.subscribe))
 		FOR UPDATE OF d`, instance, req.Publisher, req.ID, unackedFor).
 		Scan(&delivered, &recorded, &expired, &reply, &requester)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

@@ -226,6 +226,9 @@ func (a *credential) identity(ctx context.Context, db *pgxpool.Pool) (string, er
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
 	}
+	if id == "trman" && (!a.direct || a.uri != "spiffe://tongmun.com/ns/trman/sa/trman") {
+		return "", nil
+	}
 	if a.revision == "" {
 		a.revision = revision
 	}

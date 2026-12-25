@@ -13,21 +13,22 @@ import (
 const maxSize = 1 << 20
 
 type frame struct {
-	Type       string          `json:"type"`
-	Version    int             `json:"version"`
-	Instance   string          `json:"instance,omitempty"`
-	Publish    []string        `json:"publish,omitempty"`
-	Subscribe  []string        `json:"subscribe,omitempty"`
-	Publisher  string          `json:"publisher,omitempty"`
-	ID         string          `json:"id,omitempty"`
-	Topic      string          `json:"topic,omitempty"`
-	OccurredAt string          `json:"occurred_at,omitempty"`
-	Subject    string          `json:"subject,omitempty"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
-	Kind       string          `json:"kind,omitempty"`
-	Recipient  string          `json:"recipient,omitempty"`
-	ReplyTo    *ref            `json:"reply_to,omitempty"`
-	Code       string          `json:"code,omitempty"`
+	Type              string             `json:"type"`
+	Version           int                `json:"version"`
+	Instance          string             `json:"instance,omitempty"`
+	Publish           []string           `json:"publish,omitempty"`
+	Subscribe         []string           `json:"subscribe,omitempty"`
+	SubscriptionRules []subscriptionRule `json:"subscription_rules,omitempty"`
+	Publisher         string             `json:"publisher,omitempty"`
+	ID                string             `json:"id,omitempty"`
+	Topic             string             `json:"topic,omitempty"`
+	OccurredAt        string             `json:"occurred_at,omitempty"`
+	Subject           string             `json:"subject,omitempty"`
+	Payload           json.RawMessage    `json:"payload,omitempty"`
+	Kind              string             `json:"kind,omitempty"`
+	Recipient         string             `json:"recipient,omitempty"`
+	ReplyTo           *ref               `json:"reply_to,omitempty"`
+	Code              string             `json:"code,omitempty"`
 }
 
 // ref는 메시지 하나를 가리킨다. reply_to는 이 메시지가 답하는 요청이고, 답은 그 요청의 발행자만 받는다.
@@ -176,7 +177,7 @@ func parse(data []byte) (f frame, object, fields bool) {
 	}
 	switch f.Type {
 	case "register":
-		fields = has([]string{"instance", "publish", "subscribe"}) && valid(f.Instance) && topics(f.Publish) && topics(f.Subscribe)
+		fields = has([]string{"instance", "publish", "subscribe"}, "subscription_rules") && exactRules(obj["subscription_rules"]) && valid(f.Instance) && topics(f.Publish) && topics(f.Subscribe)
 	case "unregister":
 		fields = has([]string{"instance"}) && valid(f.Instance)
 	case "publish":

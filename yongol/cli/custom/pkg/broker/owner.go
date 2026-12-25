@@ -18,8 +18,12 @@ type standing struct {
 	email                      string
 }
 
-// standingColumns는 tongmun.approvals를 읽는 질의에 넣는다. 값은 standing.fields의 순서로 받는다.
-const standingColumns = `revoked_at IS NOT NULL, expires_at <= clock_timestamp(), owner IS NOT NULL,
+// RoleMan 관리 신원은 승인 행과 현재 유효한 갱신 기록이 모두 있어야 한다.
+const currentLease = `(NOT a.roleman_managed OR EXISTS (
+ SELECT 1 FROM tongmun.trman_leases lease WHERE lease.instance=a.instance
+ AND lease.approved_revision=a.xmin::text AND lease.valid_until>clock_timestamp()))`
+
+const standingColumns = `revoked_at IS NOT NULL, expires_at <= clock_timestamp() OR NOT ` + currentLease + `, owner IS NOT NULL,
 		       COALESCE((SELECT u.email FROM tongmun.users u WHERE u.id = owner), '')`
 
 func (s *standing) fields() []any { return []any{&s.revoked, &s.expired, &s.personal, &s.email} }

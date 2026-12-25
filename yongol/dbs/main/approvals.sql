@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS tongmun.approvals (
     cert_hash  TEXT NOT NULL DEFAULT '', -- @sensitive
     expires_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ, -- @nullable
+    roleman_managed BOOLEAN NOT NULL DEFAULT false,
     publish    TEXT[] NOT NULL,
     subscribe  TEXT[] NOT NULL,
     file_limit BIGINT NOT NULL DEFAULT 41943040 CHECK (file_limit BETWEEN 0 AND 1073741824),

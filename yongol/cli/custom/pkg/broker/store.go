@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS tongmun.registrations (
 	subscribe     text[] NOT NULL,
 	registered_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE tongmun.registrations ADD COLUMN IF NOT EXISTS subscription_rules jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(subscription_rules)='object');
 CREATE TABLE IF NOT EXISTS tongmun.messages (
 	publisher   text NOT NULL REFERENCES tongmun.approvals (instance),
 	id          text NOT NULL,
@@ -84,7 +85,7 @@ ALTER TABLE tongmun.ws_owners ADD COLUMN IF NOT EXISTS approved_revision text;
 ALTER TABLE tongmun.ws_owners ADD COLUMN IF NOT EXISTS connected_at timestamptz;
 ALTER TABLE tongmun.ws_owners ADD COLUMN IF NOT EXISTS registered_until timestamptz;
 CREATE TABLE IF NOT EXISTS tongmun.trman_runtime(singleton boolean PRIMARY KEY CHECK(singleton),observed_at timestamptz NOT NULL);
-` + filesSchema
+` + filesSchema + leaseSchema
 
 // 일반 실행 역할에는 표를 바꿀 권한이 없으므로 다 갖췄으면 schema를 돌리지 않는다.
 const complete = `
@@ -92,8 +93,9 @@ SELECT to_regclass('tongmun.approvals') IS NOT NULL AND to_regclass('tongmun.reg
    AND to_regclass('tongmun.messages') IS NOT NULL AND to_regclass('tongmun.deliveries') IS NOT NULL
    AND to_regclass('tongmun.files') IS NOT NULL AND to_regclass('tongmun.ws_owners') IS NOT NULL
    AND to_regclass('tongmun.users') IS NOT NULL AND to_regclass('tongmun.deliveries_unacked') IS NOT NULL
-   AND to_regclass('tongmun.trman_runtime') IS NOT NULL
- AND (SELECT count(*) = 7 FROM pg_attribute WHERE NOT attisdropped AND (
+   AND to_regclass('tongmun.trman_runtime') IS NOT NULL AND to_regclass('tongmun.trman_leases') IS NOT NULL
+ AND (SELECT count(*) = 8 FROM pg_attribute WHERE NOT attisdropped AND (
+        attrelid = to_regclass('tongmun.registrations') AND attname='subscription_rules' OR
         attrelid = to_regclass('tongmun.ws_owners') AND attname IN ('approved_revision','connected_at','registered_until') OR
         attrelid = to_regclass('tongmun.approvals') AND attname IN ('owner','file_limit') OR
         attrelid = to_regclass('tongmun.messages') AND attname IN ('reply_publisher', 'reply_id')))`
@@ -108,6 +110,7 @@ type reason struct {
 }
 
 type approval struct {
+	personalKey        bool
 	fileLimit          int64
 	valid              bool
 	publish, subscribe []string
@@ -163,7 +166,7 @@ func authority(ctx context.Context, tx pgx.Tx, instance string, acred credential
 	}
 	err := tx.QueryRow(ctx, `
 		SELECT publish, subscribe, file_limit, CASE WHEN isfinite(expires_at) THEN expires_at END, `+standingColumns+`
-		FROM tongmun.approvals
+		FROM tongmun.approvals a
 		WHERE instance = $4 AND xmin::text=$5 AND ($6::bigint=0 OR EXISTS (SELECT 1 FROM tongmun.ws_owners WHERE instance=$4 AND generation=$6)) AND `+matchCredential, acred.hash, acred.uri, acred.cert, instance, acred.revision, acred.generation).
 		Scan(append([]any{&a.publish, &a.subscribe, &a.fileLimit, &a.expires}, s.fields()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -173,6 +176,7 @@ func authority(ctx context.Context, tx pgx.Tx, instance string, acred credential
 		return approval{}, err
 	}
 	a.valid = s.live()
+	a.personalKey = s.personal && acred.hash != ""
 	return a, nil
 }
 
