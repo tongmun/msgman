@@ -45,14 +45,15 @@ type session struct {
 	over         atomic.Bool // 새 접속에 밀렸거나 닫혔다. 이 뒤로는 저장소를 건드리지 않는다
 
 	// mu는 이 연결의 저장소 작업을 하나씩 하게 한다. 아래 값도 지킨다.
-	delegatedUsed  atomic.Bool
-	mu             sync.Mutex
-	answering      bool // 기록은 끝났고 답은 아직 나가지 않았다. 그동안은 배달하지 않는다
-	registered     bool // registered를 보냈고 unregistered는 보내지 않았다
-	pending        frame
-	recheckPending time.Time
-	request        frame
-	reply          frame
+	delegatedUsed   atomic.Bool
+	mu              sync.Mutex
+	answering       bool // 기록은 끝났고 답은 아직 나가지 않았다. 그동안은 배달하지 않는다
+	registered      bool // registered를 보냈고 unregistered는 보내지 않았다
+	pending         frame
+	recheckPending  time.Time
+	refreshPresence time.Time
+	request         frame
+	reply           frame
 }
 
 // sessions에는 이 서버의 열린 연결만 둔다. 계정별 소유권은 DB에서 확인한다.
@@ -97,6 +98,7 @@ func end(c async.Client) {
 	if s != nil {
 		s.over.Store(true)
 		s.cancel()
+		s.presence(false)
 	}
 }
 
@@ -136,6 +138,12 @@ func (s *session) watch() {
 				return
 			}
 			s.deliver()
+			s.mu.Lock()
+			if s.registered && s.credential.direct && time.Now().After(s.refreshPresence) {
+				s.presence(true)
+				s.refreshPresence = time.Now().Add(2 * time.Second)
+			}
+			s.mu.Unlock()
 		}
 	}
 }
@@ -187,11 +195,14 @@ func (s *session) answered() {
 		switch s.reply.Type {
 		case "registered":
 			s.registered = true
+			s.presence(true)
+			s.refreshPresence = time.Now().Add(2 * time.Second)
 			if s.pending.ID != "" && !slices.Contains(s.request.Subscribe, s.pending.Topic) {
 				s.pending = frame{}
 			}
 		case "unregistered":
 			s.registered, s.pending = false, frame{}
+			s.presence(false)
 		case "acked":
 			if s.reply.ID == s.pending.ID && s.reply.Publisher == s.pending.Publisher {
 				s.pending = frame{}

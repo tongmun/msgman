@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS tongmun.ws_owners (
     instance TEXT PRIMARY KEY REFERENCES tongmun.approvals (instance) ON DELETE CASCADE,
     generation BIGINT NOT NULL CHECK (generation > 0)
 );
+ALTER TABLE tongmun.ws_owners ADD COLUMN IF NOT EXISTS approved_revision text;
+ALTER TABLE tongmun.ws_owners ADD COLUMN IF NOT EXISTS connected_at timestamptz;
+ALTER TABLE tongmun.ws_owners ADD COLUMN IF NOT EXISTS registered_until timestamptz;
+CREATE TABLE IF NOT EXISTS tongmun.trman_runtime(singleton boolean PRIMARY KEY CHECK(singleton),observed_at timestamptz NOT NULL);
 ` + filesSchema
 
 // 일반 실행 역할에는 표를 바꿀 권한이 없으므로 다 갖췄으면 schema를 돌리지 않는다.
@@ -88,7 +92,9 @@ SELECT to_regclass('tongmun.approvals') IS NOT NULL AND to_regclass('tongmun.reg
    AND to_regclass('tongmun.messages') IS NOT NULL AND to_regclass('tongmun.deliveries') IS NOT NULL
    AND to_regclass('tongmun.files') IS NOT NULL AND to_regclass('tongmun.ws_owners') IS NOT NULL
    AND to_regclass('tongmun.users') IS NOT NULL AND to_regclass('tongmun.deliveries_unacked') IS NOT NULL
-   AND (SELECT count(*) = 4 FROM pg_attribute WHERE NOT attisdropped AND (
+   AND to_regclass('tongmun.trman_runtime') IS NOT NULL
+ AND (SELECT count(*) = 7 FROM pg_attribute WHERE NOT attisdropped AND (
+        attrelid = to_regclass('tongmun.ws_owners') AND attname IN ('approved_revision','connected_at','registered_until') OR
         attrelid = to_regclass('tongmun.approvals') AND attname IN ('owner','file_limit') OR
         attrelid = to_regclass('tongmun.messages') AND attname IN ('reply_publisher', 'reply_id')))`
 
@@ -238,8 +244,10 @@ func claim(ctx context.Context, db *pgxpool.Pool, instance string, cred *credent
 		if !acl.valid {
 			return errors.New("접속 승인 만료")
 		}
-		return tx.QueryRow(ctx, `INSERT INTO tongmun.ws_owners AS w (instance,generation)
- VALUES ($1,1) ON CONFLICT (instance) DO UPDATE SET generation=w.generation+1 RETURNING generation`, instance).Scan(&generation)
+		return tx.QueryRow(ctx, `INSERT INTO tongmun.ws_owners AS w (instance,generation,approved_revision,connected_at)
+ VALUES ($1,1,CASE WHEN $2 THEN $3 END,CASE WHEN $2 THEN clock_timestamp() END)
+ ON CONFLICT (instance) DO UPDATE SET generation=w.generation+1,approved_revision=excluded.approved_revision,
+ connected_at=excluded.connected_at,registered_until=NULL RETURNING generation`, instance, cred.direct, cred.revision).Scan(&generation)
 	})
 	if err == nil {
 		cred.generation = generation

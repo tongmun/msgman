@@ -1,0 +1,26 @@
+# MsgMan 비공개 초기 설치
+
+[init.json](init.json)은 통문 초기 설치용 오프라인 목록이다. 설치 승인 전에 목록 전체를 적용하지 않는다. 이 목록의 Job은 실제로 초기 권한을 부여한다. 런타임은 복제본 하나와 ClusterIP 8443만 사용한다. 서버와 SQL Job의 Linux amd64 OCI 이미지 다이제스트를 각각 검증하고 내부 이미지 경로에 준비한다. `registry.invalid`는 외부 배포처가 아니다.
+
+## 선행 준비
+
+1. PostgreSQL 16 이상에서 `tongmun` DB에 `msgman`, `tongmun`, `trman` 실행 계정과 전용 설치 계정 `msgman_bootstrap`을 분리한다. 관리자, 역할 생성, DB 생성, 복제, RLS 우회 권한을 주지 않는다. 설치 계정이 `tongmun`과 `trman` 스키마를 소유해야 한다. 기존 소유자가 다르면 자동으로 변경하지 않는다.
+2. 별도 함수 소유 역할 `msgman_registry_owner`는 NOLOGIN NOINHERIT이며 다른 역할을 상속하지 않는다. 설치 계정만 이 역할의 권한을 상속하고 SET할 수 있어야 한다. 실행 계정에 설치 권한을 주지 않는다.
+3. 네임스페이스에 동명 Issuer와 클라이언트 검증용 ConfigMap `msgman-client-ca`의 `ca.crt`를 준비한다. cert-manager가 `msgman.msgman.svc` 서버 인증서를 발급한다. 통문 위임 인증서 DER의 SHA256 소문자 지문은 Secret `msgman-gateway`의 `sha256`, 허용 이메일은 `msgman-admins`의 `emails`에서 읽는다. 위임 인증서를 교체할 때는 지문도 다시 승인한다.
+4. DB 주소는 `postgres.postgres.svc:5432`다. Secret `msgman-bootstrap-db`의 `pgpass`는 설치 Job에만 마운트하고 런타임 비밀번호는 별도의 `msgman-db`에서 `password`로 제공한다. 네트워크 정책과 DB 전송 보호는 설치 환경에서 확인한다.
+
+## 승인과 실행 순서
+
+운영자가 다음 세 행을 명시적으로 승인한 후에만 Job을 실행한다. 파일 허용량은 모두 0이다.
+
+| 신원 | URI | 발행 | 구독 | 최초 승인 수명 |
+|---|---|---|---|---|
+| front | spiffe://tongmun.com/ns/frontman/sa/frontman | 없음 | decision.requested | 90일 |
+| auditman | spiffe://tongmun.com/ns/auditman/sa/auditman | audit.incident | audit.observed | 90일 |
+| verify-bootstrap | spiffe://tongmun.com/ns/tongmun/sa/verify-bootstrap | audit.observed | audit.incident | 1시간 |
+
+`sql-bootstrap` 이미지는 `msgman bootstrap`만 실행한다. 임의 SQL 입력 경로는 없다. 메시지 원장과 파일 권한 뷰, 통문 로그인 표, [등록 연동 SQL](trman.sql), TRMan 이력 표와 최소 권한을 한 트랜잭션에서 준비한다. 기존 승인과 다르거나 이미 회수·만료된 경우 전체 작업을 취소한다. 재실행으로 만료가 연장되지 않는다. 검증 신원 만료 뒤 재검증에는 별도 승인이 필요하다. 기존 DB는 스키마 및 소유권 호환성을 먼저 확인한다.
+
+Job 성공 후에만 통문·MsgMan·TRMan을 기동한다. 통문의 로그인 스키마가 미완성인 경우 실행 계정의 DDL 권한 부족으로 기동이 실패할 수 있다. 실행 계정에 권한을 추가하지 말고 설치 결과를 확인한다. TCP 준비 상태와 실제 구독 등록은 별개다. 검증용 신원이 AuditMan에 지정 발행한 뒤 회신과 ACK를 확인한다. 신규 대상은 별도로 네트워크 정책을 검토한다.
+
+설치 SQL을 변경할 때는 통문 로그인 스키마 및 두 저장소의 등록 SQL과 [내장본](../yongol/cli/custom/pkg/broker/bootstrap_sql.go)을 함께 대조하고 이미지를 다시 고정한다.

@@ -13,3 +13,9 @@ commands:
       PGDATABASE 등 PG 환경변수로 전용 PostgreSQL을 지정한다.
       등록한 발행과 구독 목록에서 허용한 메시지만 전송하며 수신 확인 전 단절되면 재연결·등록 후 다시 전송한다.
     x-tangdown: Serve
+  "msgman bootstrap":
+    kind: action
+    summary: 비공개 설치 시 승인된 초기 신원과 원장을 준비한다.
+    description: |
+      전용 SQL Job에서만 사용한다. 기존 승인을 연장하거나 회수 상태를 되돌리지 않는다.
+    x-tangdown: Bootstrap

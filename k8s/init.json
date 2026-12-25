@@ -1,0 +1,514 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "kind": "Namespace",
+      "apiVersion": "v1",
+      "metadata": {
+        "name": "msgman",
+        "labels": {
+          "pod-security.kubernetes.io/enforce": "restricted"
+        }
+      }
+    },
+    {
+      "kind": "ServiceAccount",
+      "apiVersion": "v1",
+      "metadata": {
+        "name": "msgman",
+        "namespace": "msgman"
+      },
+      "automountServiceAccountToken": false
+    },
+    {
+      "kind": "ServiceAccount",
+      "apiVersion": "v1",
+      "metadata": {
+        "name": "sql-bootstrap",
+        "namespace": "msgman"
+      },
+      "automountServiceAccountToken": false
+    },
+    {
+      "apiVersion": "cert-manager.io/v1",
+      "kind": "Certificate",
+      "metadata": {
+        "name": "msgman",
+        "namespace": "msgman"
+      },
+      "spec": {
+        "issuerRef": {
+          "kind": "Issuer",
+          "name": "msgman"
+        },
+        "secretName": "msgman-tls",
+        "dnsNames": [
+          "msgman.msgman.svc"
+        ],
+        "usages": [
+          "server auth"
+        ],
+        "privateKey": {
+          "rotationPolicy": "Always"
+        }
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "msgman",
+        "namespace": "msgman"
+      },
+      "spec": {
+        "egress": [
+          {
+            "ports": [
+              {
+                "port": 5432,
+                "protocol": "TCP"
+              }
+            ],
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "postgres"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/name": "postgres"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "ports": [
+              {
+                "port": 53,
+                "protocol": "UDP"
+              },
+              {
+                "port": 53,
+                "protocol": "TCP"
+              }
+            ],
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "k8s-app": "kube-dns"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "namespaceSelector": {
+                  "matchExpressions": [
+                    {
+                      "key": "kubernetes.io/metadata.name",
+                      "operator": "In",
+                      "values": [
+                        "tongmun",
+                        "frontman",
+                        "auditman"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "ports": [
+              {
+                "port": 8443,
+                "protocol": "TCP"
+              }
+            ]
+          }
+        ],
+        "podSelector": {
+          "matchLabels": {
+            "app": "msgman"
+          }
+        },
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "sql-bootstrap",
+        "namespace": "msgman"
+      },
+      "spec": {
+        "egress": [
+          {
+            "ports": [
+              {
+                "port": 5432,
+                "protocol": "TCP"
+              }
+            ],
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "postgres"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "app.kubernetes.io/name": "postgres"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "ports": [
+              {
+                "port": 53,
+                "protocol": "UDP"
+              },
+              {
+                "port": 53,
+                "protocol": "TCP"
+              }
+            ],
+            "to": [
+              {
+                "namespaceSelector": {
+                  "matchLabels": {
+                    "kubernetes.io/metadata.name": "kube-system"
+                  }
+                },
+                "podSelector": {
+                  "matchLabels": {
+                    "k8s-app": "kube-dns"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "ingress": [],
+        "podSelector": {
+          "matchLabels": {
+            "app": "sql-bootstrap"
+          }
+        },
+        "policyTypes": [
+          "Ingress",
+          "Egress"
+        ]
+      }
+    },
+    {
+      "kind": "Job",
+      "apiVersion": "batch/v1",
+      "metadata": {
+        "name": "sql-bootstrap",
+        "namespace": "msgman"
+      },
+      "spec": {
+        "backoffLimit": 1,
+        "activeDeadlineSeconds": 180,
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "sql-bootstrap",
+              "app.kubernetes.io/name": "sql-bootstrap"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "env": [
+                  {
+                    "name": "PGHOST",
+                    "value": "postgres.postgres.svc"
+                  },
+                  {
+                    "name": "PGDATABASE",
+                    "value": "tongmun"
+                  },
+                  {
+                    "name": "PGUSER",
+                    "value": "msgman_bootstrap"
+                  },
+                  {
+                    "name": "PGPASSFILE",
+                    "value": "/run/db/pgpass"
+                  }
+                ],
+                "image": "registry.invalid/tongmun/sql-bootstrap@sha256:d482484d71de4f85eaee74d26dcc118e70d00722fbe0be0d744c4bb3ed99d5b6",
+                "name": "sql-bootstrap",
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "192Mi"
+                  },
+                  "requests": {
+                    "cpu": "25m",
+                    "memory": "32Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true
+                },
+                "volumeMounts": [
+                  {
+                    "name": "db",
+                    "mountPath": "/run/db",
+                    "readOnly": true
+                  }
+                ],
+                "imagePullPolicy": "IfNotPresent"
+              }
+            ],
+            "securityContext": {
+              "fsGroup": 10001,
+              "runAsGroup": 10001,
+              "runAsNonRoot": true,
+              "runAsUser": 10001,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "volumes": [
+              {
+                "name": "db",
+                "secret": {
+                  "secretName": "msgman-bootstrap-db",
+                  "defaultMode": 288,
+                  "items": [
+                    {
+                      "key": "pgpass",
+                      "path": "pgpass"
+                    }
+                  ]
+                }
+              }
+            ],
+            "serviceAccountName": "sql-bootstrap",
+            "restartPolicy": "Never"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "msgman",
+        "namespace": "msgman"
+      },
+      "spec": {
+        "ports": [
+          {
+            "name": "wss",
+            "port": 8443,
+            "targetPort": "wss"
+          }
+        ],
+        "selector": {
+          "app": "msgman"
+        },
+        "type": "ClusterIP"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "msgman",
+        "namespace": "msgman"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "msgman"
+          }
+        },
+        "strategy": {
+          "type": "Recreate"
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "msgman",
+              "app.kubernetes.io/name": "msgman"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "containers": [
+              {
+                "args": [
+                  "serve"
+                ],
+                "env": [
+                  {
+                    "name": "PGHOST",
+                    "value": "postgres.postgres.svc"
+                  },
+                  {
+                    "name": "PGDATABASE",
+                    "value": "tongmun"
+                  },
+                  {
+                    "name": "PGUSER",
+                    "value": "msgman"
+                  },
+                  {
+                    "name": "PGPASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "msgman-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "MSGMAN_URL",
+                    "value": "wss://0.0.0.0:8443/ws"
+                  },
+                  {
+                    "name": "MSGMAN_UNACKED_FOR",
+                    "value": "24h"
+                  },
+                  {
+                    "name": "MSGMAN_TLS_CERT",
+                    "value": "/tls/tls.crt"
+                  },
+                  {
+                    "name": "MSGMAN_TLS_KEY",
+                    "value": "/tls/tls.key"
+                  },
+                  {
+                    "name": "MSGMAN_CLIENT_CA",
+                    "value": "/ca/ca.crt"
+                  },
+                  {
+                    "name": "MSGMAN_GATEWAY_SHA256",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "msgman-gateway",
+                        "key": "sha256"
+                      }
+                    }
+                  },
+                  {
+                    "name": "TONGMUN_OIDC_ALLOWED_EMAILS",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "msgman-admins",
+                        "key": "emails"
+                      }
+                    }
+                  }
+                ],
+                "image": "registry.invalid/tongmun/msgman@sha256:21db2ff86d59b720d14b987aff3d7d87f2dea94ae23ad688239dcdb71e2113c4",
+                "name": "msgman",
+                "ports": [
+                  {
+                    "containerPort": 8443,
+                    "name": "wss"
+                  }
+                ],
+                "readinessProbe": {
+                  "periodSeconds": 10,
+                  "tcpSocket": {
+                    "port": "wss"
+                  }
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "192Mi"
+                  },
+                  "requests": {
+                    "cpu": "25m",
+                    "memory": "32Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true
+                },
+                "volumeMounts": [
+                  {
+                    "mountPath": "/tls",
+                    "name": "tls",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "ca",
+                    "mountPath": "/ca",
+                    "readOnly": true
+                  }
+                ],
+                "imagePullPolicy": "IfNotPresent"
+              }
+            ],
+            "securityContext": {
+              "fsGroup": 10001,
+              "runAsGroup": 10001,
+              "runAsNonRoot": true,
+              "runAsUser": 10001,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "volumes": [
+              {
+                "name": "tls",
+                "secret": {
+                  "defaultMode": 288,
+                  "secretName": "msgman-tls"
+                }
+              },
+              {
+                "name": "ca",
+                "configMap": {
+                  "name": "msgman-client-ca"
+                }
+              }
+            ],
+            "serviceAccountName": "msgman"
+          }
+        }
+      }
+    }
+  ]
+}

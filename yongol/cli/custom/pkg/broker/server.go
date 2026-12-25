@@ -100,6 +100,9 @@ func Open(c tm.Context, _ tm.Backing) error {
 	workerCtx, stop := context.WithCancel(ctx)
 	stopWorkers = stop
 	workers.Go(func() { keep(workerCtx, db) })
+	if secure {
+		workers.Go(func() { heartbeat(workerCtx, db) })
+	}
 	workers.Go(func() { follow(workerCtx, db.Config().ConnConfig) })
 	serve.OnListen(func(l *serve.Listener) error {
 		if l.Name == "ws" {
@@ -167,6 +170,7 @@ func approve(db *pgxpool.Pool, r *http.Request, client map[string]any) error {
 }
 
 type credential struct {
+	direct          bool // 직접 연결된 내부 mTLS 클라이언트
 	generation      int64
 	revision        string
 	hash, cert, uri string
@@ -203,7 +207,7 @@ func credentials(r *http.Request) (credential, bool) {
 	if len(peer.URIs) != 1 || !peer.URIs[0].IsAbs() || peer.URIs[0].User != nil || peer.URIs[0].Host == "" || peer.IsCA || !slices.Contains(peer.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
 		return credential{}, false
 	}
-	a := credential{cert: digest(peer.Raw), uri: peer.URIs[0].String(), until: peer.NotAfter}
+	a := credential{direct: peer.Equal(r.TLS.PeerCertificates[0]), cert: digest(peer.Raw), uri: peer.URIs[0].String(), until: peer.NotAfter}
 	for _, crt := range r.TLS.VerifiedChains[0] {
 		if crt.NotAfter.Before(a.until) {
 			a.until = crt.NotAfter
@@ -236,10 +240,11 @@ func (a *credential) identity(ctx context.Context, db *pgxpool.Pool) (string, er
 
 // Funcs는 Tangdown이 부르는 함수다.
 var Funcs = tm.Registry{
-	"Open":    {Fn: Open, Usage: ""},
-	"Close":   {Fn: Close, Usage: ""},
-	"Pull":    {Fn: Pull, Usage: "in:\n  connection: string\nout:\n  deliveries: any\n"},
-	"Receive": {Fn: Receive, Usage: "in:\n  connection: string\nout:\n  instance: string\n  publisher: string\n  id: string\n"},
+	"Bootstrap": {Fn: Bootstrap, Usage: ""},
+	"Open":      {Fn: Open, Usage: ""},
+	"Close":     {Fn: Close, Usage: ""},
+	"Pull":      {Fn: Pull, Usage: "in:\n  connection: string\nout:\n  deliveries: any\n"},
+	"Receive":   {Fn: Receive, Usage: "in:\n  connection: string\nout:\n  instance: string\n  publisher: string\n  id: string\n"},
 }
 
 func lower(s string) string {

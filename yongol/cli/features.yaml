@@ -22,3 +22,7 @@ features:
       - op: Pull
         path: RECEIVE /ws
         desc: 통문이 위임한 사용자에게 미확인 메시지를 돌려준다.
+      - op: Bootstrap
+        path: "msgman bootstrap"
+        desc: 명시적으로 승인한 초기 설치용 원장과 권한을 준비한다.
+        public: true
