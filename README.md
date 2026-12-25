@@ -22,7 +22,11 @@ MsgMan은 토문 간 메시지의 전달 상태를 관리한다. 용골 OpenCLI�
 
 용골의 통문 인증·AsyncAPI·OpenAPI·OpenCLI 동시 생성 및 서버 훅을 지원하는 개발판, Go와 PostgreSQL이 필요하다. 새 생성 전용 출력 폴더를 지정한다.
 
-공통 UI는 통문 Go SDK의 `pkg/ui`에 있다. 공개 SDK에 이 패키지가 없어 생성 마지막 단계의 `go mod tidy`만 실패하면 이웃 폴더에 최신 통문 저장소가 있는지 확인한다. 생성된 `artifacts/backend`에서 `go mod edit -replace=github.com/tongmun/tongmun/go=../../../tongmun/go`, `go mod tidy` 순으로 실행한 뒤 시험한다. 로컬 경로는 릴리즈에 포함하지 않는다.
+공통 UI는 통문 Go SDK `go/v0.0.1`의 `pkg/ui`를 사용한다. `yongol/cli/custom/go.mod`는 이웃 저장소의 `../tongmun/go`를 참조한다. 빌드 전에 MsgMan 저장소와 나란히 통문 저장소를 준비한다. 기존 통문 저장소가 있다면 아래 복제 단계는 건너뛴다.
+
+```sh
+git clone --branch go/v0.0.1 --depth 1 https://github.com/tongmun/tongmun.git ../tongmun
+```
 
 ```sh
 yongl check yongol
