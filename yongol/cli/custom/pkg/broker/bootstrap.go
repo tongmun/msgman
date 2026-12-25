@@ -2,11 +2,17 @@ package broker
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
-	"github.com/jackc/pgx/v5"
-	tm "github.com/tangine/tangine/go/pkg/tangine"
+	"io"
+	"net"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	tm "github.com/tangine/tangine/go/pkg/tangine"
 )
 
 const installGuard = `
@@ -56,12 +62,69 @@ BEGIN
  END LOOP;
 END $seed$;`
 
+// 원본 오류에는 사용자명과 DB 주소가 포함될 수 있어 분류만 반환한다.
+func bootstrapFailure(err error) (string, bool) {
+	var pg *pgconn.PgError
+	var config *pgconn.ParseConfigError
+	var cert *tls.CertificateVerificationError
+	var untrusted x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var hostname x509.HostnameError
+	var dns *net.DNSError
+	var network net.Error
+	switch {
+	case errors.As(err, &config):
+		return "설정 오류", false
+	case errors.As(err, &cert), errors.As(err, &untrusted), errors.As(err, &invalid), errors.As(err, &hostname):
+		return "TLS 인증서 확인 실패", false
+	case errors.As(err, &pg):
+		if pg.Code == "57P03" {
+			return "서버 기동 중", true
+		}
+		return "서버 접속 거절", false
+	case errors.As(err, &dns):
+		return "DNS 조회 실패", true
+	case pgconn.Timeout(err), errors.Is(err, context.DeadlineExceeded):
+		return "연결 시간 초과", true
+	case errors.As(err, &network), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "네트워크 연결 실패", true
+	default:
+		return "연결 실패", false
+	}
+}
+
+// 새 파드에서 DNS와 네트워크가 준비될 때까지 최초 연결만 재시도한다.
+// 설치 트랜잭션은 재시도 범위 밖에서 한 번만 실행한다.
+func bootstrapConnect(ctx context.Context, connect func(context.Context, string) (*pgx.Conn, error)) (*pgx.Conn, error) {
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	reason := "연결 전 중단"
+	for wait.Err() == nil {
+		attempt, done := context.WithTimeout(wait, 2*time.Second)
+		db, err := connect(attempt, "")
+		done()
+		if err == nil {
+			return db, nil
+		}
+		var retry bool
+		reason, retry = bootstrapFailure(err)
+		if !retry {
+			return nil, errors.New("설치 DB 연결 실패 · " + reason)
+		}
+		select {
+		case <-wait.Done():
+		case <-time.After(time.Second):
+		}
+	}
+	return nil, errors.New("설치 DB 연결 대기 종료 · " + reason)
+}
+
 func Bootstrap(_ tm.Context, _ tm.Backing) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
-	db, err := pgx.Connect(ctx, "")
+	db, err := bootstrapConnect(ctx, pgx.Connect)
 	if err != nil {
-		return errors.New("설치 DB 연결 실패")
+		return err
 	}
 	defer db.Close(ctx)
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
