@@ -3,6 +3,10 @@ features:
     name: 업무 메시지 중개
     desc: 토문 사이의 업무 메시지를 PostgreSQL에 보존한다.
     ops:
+      - op: StatusPage
+        path: GET /msgman/
+        desc: 통문 로컬 관리자가 메시지 중개 현황을 확인한다.
+        public: true
       - op: Serve
         path: "msgman serve"
         desc: WebSocket 문을 열고 종료 신호까지 막는다.

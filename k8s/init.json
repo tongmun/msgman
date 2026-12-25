@@ -137,6 +137,15 @@
                 "protocol": "TCP"
               }
             ]
+          },
+          {
+            "from": [
+              {
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "tongmun"}},
+                "podSelector": {"matchLabels": {"app.kubernetes.io/name": "tongmun"}}
+              }
+            ],
+            "ports": [{"port": 8080, "protocol": "TCP"}]
           }
         ],
         "podSelector": {
@@ -333,6 +342,11 @@
             "name": "wss",
             "port": 8443,
             "targetPort": "wss"
+          },
+          {
+            "name": "http",
+            "port": 8080,
+            "targetPort": "http"
           }
         ],
         "selector": {
@@ -439,6 +453,10 @@
                   {
                     "containerPort": 8443,
                     "name": "wss"
+                  },
+                  {
+                    "containerPort": 8080,
+                    "name": "http"
                   }
                 ],
                 "startupProbe": {

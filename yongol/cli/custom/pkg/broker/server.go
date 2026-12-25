@@ -129,7 +129,14 @@ func Open(c tm.Context, _ tm.Backing) error {
 		if l.Name == "ws" {
 			l.Addr, l.Plain = addr, !secure
 		} else {
-			l.Closed = !secure
+			// 로컬 통문 구성이 아닌 독립 브로커는 웹 포트를 열지 않는다.
+			host, _, _ := net.SplitHostPort(addr)
+			_, port, err := net.SplitHostPort(l.Addr)
+			if err != nil {
+				return err
+			}
+			l.Closed = !secure || !ownerAllowed(localActor)
+			l.Addr = net.JoinHostPort(host, port)
 		}
 		return nil
 	})
@@ -264,11 +271,12 @@ func (a *credential) identity(ctx context.Context, db *pgxpool.Pool) (string, er
 
 // Funcs는 Tangdown이 부르는 함수다.
 var Funcs = tm.Registry{
-	"Bootstrap": {Fn: Bootstrap, Usage: ""},
-	"Open":      {Fn: Open, Usage: ""},
-	"Close":     {Fn: Close, Usage: ""},
-	"Pull":      {Fn: Pull, Usage: "in:\n  connection: string\nout:\n  deliveries: any\n"},
-	"Receive":   {Fn: Receive, Usage: "in:\n  connection: string\nout:\n  instance: string\n  publisher: string\n  id: string\n"},
+	"StatusPage": {Fn: StatusPage, Usage: "in: {request: object}\nout: {content: string, policy: string}\n"},
+	"Bootstrap":  {Fn: Bootstrap, Usage: ""},
+	"Open":       {Fn: Open, Usage: ""},
+	"Close":      {Fn: Close, Usage: ""},
+	"Pull":       {Fn: Pull, Usage: "in:\n  connection: string\nout:\n  deliveries: any\n"},
+	"Receive":    {Fn: Receive, Usage: "in:\n  connection: string\nout:\n  instance: string\n  publisher: string\n  id: string\n"},
 }
 
 func lower(s string) string {

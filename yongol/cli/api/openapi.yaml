@@ -1,0 +1,40 @@
+openapi: 3.1.0
+info:
+  title: MsgMan
+  version: "0.0.1"
+tags:
+  - name: message
+paths:
+  /msgman/:
+    get:
+      operationId: StatusPage
+      tags: [message]
+      summary: 관리자용 메시지 중개 현황
+      security: []
+      parameters:
+        - {name: X-Tongmun-Email, in: header, required: true, schema: {type: string}}
+        - {name: X-Tongmun-Local-Origin, in: header, required: true, schema: {type: string}}
+      responses:
+        "400": {$ref: '#/components/responses/Error'}
+        "200":
+          description: 메시지 중개 현황
+          content:
+            text/html:
+              schema: {type: string}
+        "401": {$ref: '#/components/responses/Error'}
+        "403": {$ref: '#/components/responses/Error'}
+        "503": {$ref: '#/components/responses/Error'}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [code, error]
+      properties:
+        code: {type: string}
+        error: {type: string}
+  responses:
+    Error:
+      description: 요청을 처리할 수 없다.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}

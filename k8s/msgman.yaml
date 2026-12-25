@@ -10,6 +10,10 @@ spec:
             matchExpressions:
               - {key: kubernetes.io/metadata.name, operator: In, values: [tongmun, mdman, pushman, auditman, frontman, gateman]}
       ports: [{port: 8443, protocol: TCP}]
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: tongmun}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: tongmun}}
+      ports: [{port: 8080, protocol: TCP}]
   egress:
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: postgres}}
@@ -26,7 +30,7 @@ metadata: {name: msgman, namespace: msgman}
 spec:
   type: ClusterIP
   selector: {app: msgman}
-  ports: [{name: wss, port: 8443, targetPort: wss}]
+  ports: [{name: wss, port: 8443, targetPort: wss}, {name: http, port: 8080, targetPort: http}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -49,7 +53,7 @@ spec:
         - name: msgman
           image: localhost:30500/msgman@sha256:6e248377bf899e76c3bba71a82e9b0da01d5923c3d17a0f5fd941f5965ca1948
           args: [serve]
-          ports: [{name: wss, containerPort: 8443}]
+          ports: [{name: wss, containerPort: 8443}, {name: http, containerPort: 8080}]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -71,6 +75,8 @@ spec:
             - name: PGPASSWORD
               valueFrom: {secretKeyRef: {name: msgman-db, key: password}}
             - {name: MSGMAN_URL, value: 'wss://0.0.0.0:8443/ws'}
+            - name: TONGMUN_OIDC_ALLOWED_EMAILS
+              valueFrom: {secretKeyRef: {name: msgman-admins, key: emails, optional: true}}
             - {name: MSGMAN_UNACKED_FOR, value: 24h}
             - {name: MSGMAN_TLS_CERT, value: /tls/tls.crt}
             - {name: MSGMAN_TLS_KEY, value: /tls/tls.key}

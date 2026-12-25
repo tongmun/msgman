@@ -7,7 +7,9 @@ metadata:
 roles: []
 backend:
   module: "msgman"
-  controller: [opencli, asyncapi]
+  controller: [opencli, openapi, asyncapi]
+  auth: {type: tongmun}
+  http: {port: 8080}
   tangdown: ko
   ws:
     port: 8443

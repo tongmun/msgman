@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>메시지 중개 현황 · 통문</title>
+<style>/*TONGMUN_UI*/</style>
+</head><body><main class="shell">
+<header class="top">{{TONGMUN_HOME}}<small class="tm-muted">MsgMan · 읽기 전용</small></header>
+<section class="tm-heading"><h1>메시지 중개 현황</h1><a class="button" href="/msgman/">새로고침</a></section>
+<p class="tm-muted">{{.Observed}} KST 기준</p>
+<article class="tm-list">
+<details{{if not .Live}} open{{end}}>
+<summary><b>중개 서버</b><span></span><span></span>{{if .Live}}<em>신호 확인</em>{{else}}<em class="tm-error">신호 없음</em>{{end}}</summary>
+<div><p>{{if .Live}}최근 6초 안에 중개 서버의 신호를 확인했습니다.{{else}}최근 6초 안에 중개 서버의 신호가 없습니다. 잠시 후 새로고침해도 같으면 서버 상태를 확인하세요.{{end}}</p></div>
+</details>
+<details>
+<summary><b>연결된 토문</b><span></span><span></span><em>{{.Connected}}개</em></summary>
+<div><p>등록을 마치고 최근 6초 안에 연결을 유지한 토문 수입니다.</p></div>
+</details>
+<details>
+<summary><b>전송 대기</b><span></span><span></span><em>{{.Waiting}}건</em></summary>
+<div><p>아직 받는 토문에 전송하지 않은 배달입니다.</p></div>
+</details>
+<details>
+<summary><b>수신 확인 대기</b><span></span><span></span><em>{{.Sent}}건</em></summary>
+<div><p>전송했으나 받는 토문의 확인이 오지 않은 배달입니다.</p></div>
+</details>
+</article>
+</main></body></html>
