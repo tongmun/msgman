@@ -256,3 +256,35 @@ func TestTRManTaskBootstrap(t *testing.T) {
 		t.Fatalf("TRMan task permissions: %v %v", valid, err)
 	}
 }
+
+func TestWebObserverBootstrap(t *testing.T) {
+	db := isolatedPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("CREATE SCHEMA trman;CREATE ROLE trman;CREATE ROLE trman_web_gateman LOGIN;CREATE ROLE trman_web_roleman LOGIN;CREATE ROLE trman_web_tongmun LOGIN;CREATE ROLE trman_web_frontman LOGIN")
+	exec(trmanSQL)
+	exec(trmanSQL)
+	for _, role := range []string{"trman_web_gateman", "trman_web_roleman", "trman_web_tongmun", "trman_web_frontman"} {
+		exec("BEGIN; SET LOCAL ROLE " + role + "; SELECT * FROM trman.web_desired; INSERT INTO trman.web_receipts(name,token,confirmed) VALUES ('app',gen_random_uuid(),true) ON CONFLICT(name,observer) DO UPDATE SET token=excluded.token,confirmed=excluded.confirmed; COMMIT;")
+		var pass bool
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "SET LOCAL ROLE "+role); err == nil {
+			err = tx.QueryRow(ctx, "SELECT NOT has_column_privilege(current_user,'trman.web_receipts','observer','UPDATE') AND NOT has_table_privilege(current_user,'trman.events','SELECT') AND count(*)=1 AND bool_and('trman_web_'||observer=current_user) FROM trman.web_receipts").Scan(&pass)
+		}
+		if e := tx.Rollback(ctx); e != nil {
+			t.Fatal(e)
+		}
+		if err != nil || !pass {
+			t.Fatalf("observer isolation %s %v %v", role, pass, err)
+		}
+	}
+}

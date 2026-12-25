@@ -1,6 +1,6 @@
 # MsgMan · 메시지맨
 
-![버전 v0.1.0](https://img.shields.io/badge/version-v0.1.0-444444) [![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
+![버전 v0.0.1](https://img.shields.io/badge/version-v0.0.1-444444) [![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
 
 MsgMan은 토문 간 메시지의 전달 상태를 관리한다. 용골 OpenCLI와 AsyncAPI로 생성한 서버가 내부 WSS를 열고, Tangdown 사안이 발행·배달·확인·보존·장애 관측을 판단한다. 업무 배정과 실제 완료 판단은 담당 토문에 남는다.
 

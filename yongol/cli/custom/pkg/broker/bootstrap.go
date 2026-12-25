@@ -30,6 +30,7 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON tongmun.registrations,tongmun.messages,tong
 GRANT SELECT,INSERT,UPDATE ON tongmun.ws_owners TO msgman;
 GRANT SELECT ON tongmun.file_publications,tongmun.file_readers TO tongmun;
 GRANT SELECT,INSERT,UPDATE ON tongmun.users TO tongmun;
+GRANT SELECT,INSERT,DELETE,UPDATE(revoked_at) ON tongmun.web_sessions TO tongmun;
 GRANT SELECT,INSERT,UPDATE,DELETE ON tongmun.files,tongmun.user_mfa,tongmun.mfa_backup_codes,tongmun.key_requests TO tongmun;
 GRANT INSERT(instance,token_hash,publish,subscribe,owner,expires_at),UPDATE(token_hash,file_limit,publish,subscribe,expires_at,revoked_at) ON tongmun.approvals TO tongmun;
 `

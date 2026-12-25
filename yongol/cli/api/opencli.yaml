@@ -1,5 +1,5 @@
 opencliVersion: 1.0.0-alpha.16
-info: {title: "msgman", version: "0.1.0", binary: "msgman", summary: "토문 사이의 업무 메시지를 중개하고 공통 계약을 다룬다."}
+info: {title: "msgman", version: "0.0.1", binary: "msgman", summary: "토문 사이의 업무 메시지를 중개하고 공통 계약을 다룬다."}
 commands:
   "msgman serve":
     kind: action
