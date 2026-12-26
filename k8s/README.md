@@ -58,3 +58,9 @@ RETURNING instance, expires_at, publish, subscribe, file_limit;
 반환 행이 정확히 하나인지 확인한다. 발행 권한은 없다. 별도로 허가한 발행자만 `task.requested` 발행 권한을 갖게 하고, TRMan은 업무를 수행하기 전에 발행자와 승인 내용을 다시 확인한다. MsgMan은 해당 주제에서 `kind=command`, `recipient=trman`인 메시지만 TRMan에 전달한다. 전역 명령이나 보고, 통문 위임 연결은 이 수신 경로를 사용할 수 없다. 이 수동 신원은 TRMan이 자신을 자동 등록하거나 갱신하는 데 쓰지 않는다.
 
 등록 대상 이름에서 `roleman`은 예약어다. 기존 대상과 충돌하면 설치 트랜잭션을 중단하므로 운영자가 먼저 해당 등록을 검토한다. 설치 시 `trman.tasks`에 대해 실행 역할 `trman`에는 조회·삽입과 `policy_version`, `state` 열의 갱신만 부여한다.
+
+### 고급3 신규 설치의 CertMan
+
+고급3 설치 계획에서만 tongctl이 SQL Job에 `TONGMUN_INIT_CERTMAN=true`를 설정하고 MsgMan의 8443 수신 정책에 certman 네임스페이스의 CertMan 파드를 추가한다. 기본 명세의 허용 목록은 그대로 유지한다. 설정이 없거나 정확히 `true`가 아니면 기존 세 신원만 검사한다.
+
+추가 신원은 `certman`이며 URI는 `spiffe://tongmun.com/ns/certman/sa/certman`이다. 최초 90일 동안 `certman.status` 발행만 허용하며 구독과 파일 업로드 권한은 없다. 같은 Job 재개 시 기존 기한을 연장하지 않는다. 기존 권한이나 URI가 다르거나 철회·만료된 경우 덮어쓰지 않고 설치 트랜잭션을 중단한다.

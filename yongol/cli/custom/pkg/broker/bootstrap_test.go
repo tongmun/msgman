@@ -114,3 +114,48 @@ func TestBootstrapRejectsPermanentFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestBootstrapCertMan(t *testing.T) {
+	db := localPool(t)
+	ctx := context.Background()
+	run := func(flag string) error {
+		t.Helper()
+		t.Setenv("TONGMUN_INIT_CERTMAN", flag)
+		_, e := db.Exec(ctx, installIdentities())
+		return e
+	}
+	for _, flag := range []string{"", "false", "TRUE", "1"} {
+		if err := run(flag); err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM tongmun.approvals").Scan(&n); err != nil || n != 3 {
+			t.Fatal("기본 등록 변경", err)
+		}
+	}
+	var first time.Time
+	for _, flag := range []string{"true", "true", "false"} {
+		if err := run(flag); err != nil {
+			t.Fatal(err)
+		}
+		var expiry time.Time
+		if err := db.QueryRow(ctx, `SELECT expires_at FROM tongmun.approvals WHERE instance='certman'
+ AND cert_uri='spiffe://tongmun.com/ns/certman/sa/certman' AND publish=ARRAY['certman.status']
+ AND subscribe='{}' AND file_limit=0 AND owner IS NULL AND token_hash IS NULL AND revoked_at IS NULL`).Scan(&expiry); err != nil {
+			t.Fatal(err)
+		}
+		if !first.IsZero() && !expiry.Equal(first) {
+			t.Fatal("재설치 시 만료 연장")
+		}
+		first = expiry
+	}
+	if _, err := db.Exec(ctx, "UPDATE tongmun.approvals SET revoked_at=now() WHERE instance='certman'"); err != nil {
+		t.Fatal(err)
+	}
+	if run("true") == nil {
+		t.Fatal("철회된 신원 재승인")
+	}
+	if err := run("false"); err != nil {
+		t.Fatal(err)
+	}
+}

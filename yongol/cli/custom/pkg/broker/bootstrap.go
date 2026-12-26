@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -42,14 +43,20 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON tongmun.files,tongmun.user_mfa,tongmun.mfa_
 GRANT INSERT(instance,token_hash,publish,subscribe,owner,expires_at),UPDATE(token_hash,file_limit,publish,subscribe,expires_at,revoked_at) ON tongmun.approvals TO tongmun;
 `
 
-const installIdentities = `
+// 고급3 설치 Job만 명시적으로 선택한다. 환경값은 SQL에 넣지 않는다.
+func installIdentities() string {
+	extra := ""
+	if os.Getenv("TONGMUN_INIT_CERTMAN") == "true" {
+		extra = `,('certman','spiffe://tongmun.com/ns/certman/sa/certman',ARRAY['certman.status'],ARRAY[]::text[],interval '2160 hours')`
+	}
+	return `
 DO $seed$
 DECLARE r record;
 BEGIN
  FOR r IN SELECT * FROM (VALUES
  ('front','spiffe://tongmun.com/ns/frontman/sa/frontman',ARRAY[]::text[],ARRAY['decision.requested'],interval '2160 hours'),
  ('auditman','spiffe://tongmun.com/ns/auditman/sa/auditman',ARRAY['audit.incident'],ARRAY['audit.observed'],interval '2160 hours'),
- ('verify-bootstrap','spiffe://tongmun.com/ns/tongmun/sa/verify-bootstrap',ARRAY['audit.observed'],ARRAY['audit.incident'],interval '1 hour')
+ ('verify-bootstrap','spiffe://tongmun.com/ns/tongmun/sa/verify-bootstrap',ARRAY['audit.observed'],ARRAY['audit.incident'],interval '1 hour')` + extra + `
  ) AS approved(name,uri,pub,sub,lifetime)
  LOOP
   PERFORM pg_advisory_xact_lock(hashtext('tongmun.identity'),hashtext(r.name));
@@ -62,6 +69,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'approval mismatch'; END IF;
  END LOOP;
 END $seed$;`
+}
 
 // 원본 오류에는 사용자명과 DB 주소가 포함될 수 있어 분류만 반환한다.
 func bootstrapFailure(err error) (string, bool) {
@@ -131,7 +139,7 @@ func Bootstrap(_ tm.Context, _ tm.Backing) error {
 	}
 	defer db.Close(ctx)
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		for _, stmt := range []string{installGuard, strings.Replace(schema, "CREATE SCHEMA IF NOT EXISTS tongmun;", "", 1), retainSchema, fileViews, registrySQL, trmanSQL, loginSQL, installGrants, installIdentities} {
+		for _, stmt := range []string{installGuard, strings.Replace(schema, "CREATE SCHEMA IF NOT EXISTS tongmun;", "", 1), retainSchema, fileViews, registrySQL, trmanSQL, loginSQL, installGrants, installIdentities()} {
 			if _, e := tx.Exec(ctx, stmt); e != nil {
 				return e
 			}
